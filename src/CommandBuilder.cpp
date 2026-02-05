@@ -74,7 +74,8 @@ std::string CommandBuilder::build() const {
 
     std::string finalMainV = "mv_cut";
     if (idxBar != -1) {
-        cmd << "[" << idxBar << ":v]loop=loop=-1:size=32767:start=0[bar_l];";
+        // Use 'format=rgba' to ensure alpha is preserved, then overlay
+        cmd << "[" << idxBar << ":v]loop=loop=-1:size=32767:start=0,format=rgba[bar_l];";
         cmd << "[mv_cut][bar_l]overlay=x=0:y=0:shortest=1,fps=30[mv_bar];";
         finalMainV = "mv_bar";
     }

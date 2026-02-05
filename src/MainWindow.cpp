@@ -111,7 +111,6 @@ void MainWindow::runProcessingPipeline() {
             std::string audioWav = (systemTempDir / (label + "_temp.wav")).string();
             std::string extractCmd;
             if (duration > 20.0) {
-                log(label + ": Efficiently extracting head (5s) and tail (10s)...");
                 extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" "
                              "-filter_complex \"[0:a]atrim=start=0:end=5[h];[0:a]atrim=start=" + std::to_string(duration - 10.0) + ":end=" + std::to_string(duration) + "[t];[h][t]concat=n=2:v=0:a=1\" "
                              "-ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
@@ -125,7 +124,7 @@ void MainWindow::runProcessingPipeline() {
             runSystemCommand(whisperCmd);
 
             std::string silenceLog = audioWav + ".silence.txt";
-            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" -af silencedetect=n=-40dB:d=0.2 -f null - 2> \"" + silenceLog + "\"";
+            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" -af silencedetect=n=-40dB:d=0.05 -f null - 2> \"" + silenceLog + "\"";
             runSystemCommand(silenceCmd);
 
             TranscriptionAnalyzer analyzer;
@@ -136,22 +135,18 @@ void MainWindow::runProcessingPipeline() {
             std::ifstream sf(ToWide(silenceLog).c_str());
             if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
 
-            log("--- " + label + " Transcription ---");
-            for (const auto& seg : analyzer.getSegments()) {
-                char tB[64]; sprintf(tB, "[%.2fs - %.2fs] ", seg.start, seg.end);
-                log(std::string(tB) + seg.text);
-            }
-
             const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
             double kwStart = analyzer.findStartKeyword(actor.startKeywords);
             double kwEnd = analyzer.findEndKeyword(actor.endKeywords);
 
             double tS = 0.0;
-            if (kwStart > 0.0 && kwStart < 5.0) tS = kwStart;
-            else {
+            if (kwStart > 0.0 && kwStart < 5.0) {
+                tS = sd.getFirstNonSilentPointAfter(kwStart + 0.05);
+            } else {
                 double p1 = sd.getFirstNonSilentPointAfter(0.0);
                 double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.1);
-                tS = (p2 < 5.0 && p2 > 0.0) ? p2 : p1;
+                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.1);
+                tS = (p3 < 5.0 && p3 > 0.0) ? p3 : ((p2 < 5.0 && p2 > 0.0) ? p2 : p1);
             }
 
             const auto& segments = analyzer.getSegments();
@@ -174,27 +169,21 @@ void MainWindow::runProcessingPipeline() {
         log("Step 5: Final Rendering...");
         CommandBuilder cmd;
         cmd.setExecutable(depMgr.getFFmpegPath());
-        
-        // 1. Preview
         if (m_previewPathBuf[0] != '\0') {
             cmd.setPreview(m_previewPathBuf);
             cmd.setPreviewTrim(resP.first, resP.second);
         }
-
-        // 2. Main Feature
         cmd.setMainVideo(m_mainPathBuf);
         cmd.setMainTrim(resM.first, resM.second);
 
-        // 3. Actor Assets (Intro is between Preview and Main)
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
         if (actor.introEnabled) cmd.setIntro(actor.introPath);
         if (actor.trailerEnabled) cmd.setTrailer(actor.trailerPath);
-        if (actor.barEnabled) cmd.setBar(actor.barPath, "image");
+        if (actor.barEnabled) cmd.setBar(actor.barPath, "video"); // Treat as video for alpha
 
         cmd.setOutput(m_outputPathBuf);
 
-        std::string finalCmd = cmd.build();
-        if (runSystemCommand(finalCmd) == 0) log("SUCCESS: BigB video created!");
+        if (runSystemCommand(cmd.build()) == 0) log("SUCCESS: BigB video created!");
         else log("Error: Render failed.");
 
         m_isProcessing = false;
@@ -244,7 +233,7 @@ void MainWindow::Render() {
     ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
 
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Efficiency Mode: Scanning head/tail only.");
+    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Efficiency Mode: High-Precision Scanning Enabled.");
     
     if (!m_isProcessing) {
         if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
@@ -274,7 +263,7 @@ void MainWindow::Render() {
             ImGui::InputText("Name", nB, 128);
             ImGui::InputText("Intro", iB, 256); ImGui::SameLine(); if (ImGui::Button("B##I")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(iB, p.c_str(), 255); }
             ImGui::InputText("Trailer", tB, 256); ImGui::SameLine(); if (ImGui::Button("B##T")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(tB, p.c_str(), 255); }
-            ImGui::InputText("Bar", bB, 256); ImGui::SameLine(); if (ImGui::Button("B##B")) { std::string p = browseForFile("*.png;*.mp4\0"); if(!p.empty()) strncpy(bB, p.c_str(), 255); }
+            ImGui::InputText("Bar", bB, 256); ImGui::SameLine(); if (ImGui::Button("B##B")) { std::string p = browseForFile("*.png;*.mov;*.mp4\0"); if(!p.empty()) strncpy(bB, p.c_str(), 255); }
             if (ImGui::Button("Save")) {
                 ActorConfig c; c.name = nB; c.introPath = iB; c.trailerPath = tB; c.barPath = bB;
                 c.introEnabled = !c.introPath.empty(); c.trailerEnabled = !c.trailerPath.empty(); c.barEnabled = !c.barPath.empty();
@@ -300,4 +289,4 @@ std::string MainWindow::browseForFile(const char* filter) {
 }
 
 void MainWindow::openFileDialog() {} 
-void MainWindow::openSaveDialog() {} 
+void MainWindow::openSaveDialog() {}
