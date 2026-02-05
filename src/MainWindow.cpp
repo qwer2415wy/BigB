@@ -230,13 +230,20 @@ void MainWindow::runProcessingPipeline() {
             std::stringstream ss; ss << logFile.rdbuf();
             sd.parseLog(ss.str());
             logFile.close();
+            
+            log("--- Silence Detection Log ---");
+            for (const auto& inter : sd.getSilenceIntervals()) {
+                char sBuf[128];
+                sprintf(sBuf, "Silence: %.3fs - %.3fs (Dur: %.3fs)", inter.start, inter.end, inter.duration);
+                log(sBuf);
+            }
+            log("-----------------------------");
         }
 
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
         double kwStart = analyzer.findStartKeyword(actor.startKeywords);
         double kwEnd = analyzer.findEndKeyword(actor.endKeywords);
 
-        // Special handling for "Okay/Good/Hao" at the end
         const auto& segments = analyzer.getSegments();
         if (!segments.empty()) {
             const auto& lastSeg = segments.back();
@@ -258,22 +265,25 @@ void MainWindow::runProcessingPipeline() {
         } else {
             if (kwStart >= 5.0) log("Warning: Countdown ignored as false positive (>5s).");
             
-            // "Blind skip" logic: Find the second silence end in the first 5 seconds.
-            // This assumes [Silence] -> 3 -> [Silence] -> 2 -> [Silence] -> Actor.
-            double firstBurstEnd = sd.getFirstNonSilentPointAfter(0.0);
-            double secondBurstEnd = sd.getFirstNonSilentPointAfter(firstBurstEnd + 0.1);
+            // Refined Blind Skip Logic:
+            // p1 = Start of '3', p2 = Start of '2', p3 = Start of Actor
+            double p1 = sd.getFirstNonSilentPointAfter(0.0);
+            double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.1);
+            double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.1);
             
-            // Only skip if these bursts are within the early part of the video
-            if (secondBurstEnd < 5.0 && secondBurstEnd > firstBurstEnd) {
-                searchStartFrom = secondBurstEnd;
-                log("Blind skip: Skipped two sound bursts (3, 2) to start at " + std::to_string(searchStartFrom) + "s.");
+            if (p3 > 0.0 && p3 < 5.0) {
+                searchStartFrom = p3;
+                log("Blind skip: Skipped two sound bursts, starting at " + std::to_string(searchStartFrom) + "s.");
+            } else if (p2 > 0.0 && p2 < 5.0) {
+                searchStartFrom = p2;
+                log("Blind skip: Skipped one sound burst, starting at " + std::to_string(searchStartFrom) + "s.");
             } else {
-                searchStartFrom = 0.0;
-                log("No clear countdown bursts found, starting from 0.0s.");
+                searchStartFrom = p1;
+                log("No clear bursts, starting at first sound: " + std::to_string(searchStartFrom) + "s.");
             }
         }
         
-        tStart = sd.getFirstNonSilentPointAfter(searchStartFrom); 
+        tStart = searchStartFrom; 
 
         double searchEndLimit = (kwEnd > 0.0) ? kwEnd : m_videoDuration;
         tEnd = sd.getLastNonSilentPointBefore(searchEndLimit, tStart);
