@@ -80,15 +80,6 @@ int runSystemCommand(const std::string& utf8Cmd) {
 
 void MainWindow::startProcessing() {
     if (m_isProcessing) return;
-    std::string outputUtf8 = m_outputPathBuf;
-    if (strlen(m_filePathBuf) == 0 || outputUtf8.empty()) {
-        log("Error: Paths not set.");
-        return;
-    }
-    if (fs::exists(ToWide(outputUtf8))) {
-        int msgboxID = MessageBoxW((HWND)m_hwnd, L"Overwrite existing file?", L"Confirm", MB_YESNO);
-        if (msgboxID == IDNO) return;
-    }
     m_isProcessing = true;
     m_progress = 0.0f;
     if (m_workerThread.joinable()) m_workerThread.join();
@@ -102,246 +93,104 @@ void MainWindow::runProcessingPipeline() {
         depMgr.checkWhisper();
         depMgr.checkWhisperModel("base");
 
-        std::string inputUtf8 = m_filePathBuf;
-        std::wstring inputWide = ToWide(inputUtf8);
-        if (!fs::exists(inputWide)) { log("Error: Input missing."); m_isProcessing = false; return; }
-
-        // Use system temp directory
         wchar_t tempPathW[MAX_PATH];
         GetTempPathW(MAX_PATH, tempPathW);
         fs::path systemTempDir = fs::path(tempPathW);
 
-        std::string audioWav = (systemTempDir / "temp_audio.wav").string();
-        std::string whisperJson = audioWav + ".json";
-        std::string silenceLog = (systemTempDir / "silence.txt").string();
-
-        log("Step 0: Detecting Video Duration...");
-        std::string ffprobe = depMgr.getFFprobePath();
-        std::string durLog = (systemTempDir / "dur.txt").string();
-        std::string durCmd = "\"" + ffprobe + "\" -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"" + inputUtf8 + "\" > \"" + durLog + "\"";
-        if (runSystemCommand(durCmd) == 0) {
-            std::ifstream ifs(ToWide(durLog).c_str());
-            ifs >> m_videoDuration;
-            ifs.close();
-            fs::remove(ToWide(durLog));
-        }
-
-        double tStart = 0.0, tEnd = m_videoDuration;
-
-        log("Step 1: Extracting Audio for Whisper...");
-        std::string extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + inputUtf8 + "\" -ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
-        log("Executing: " + extractCmd);
-        if (runSystemCommand(extractCmd) != 0) {
-            log("Error: Audio extraction failed.");
-        } else {
-            if (fs::exists(ToWide(audioWav))) {
-                log("Success: Audio extracted, size: " + std::to_string(fs::file_size(ToWide(audioWav))) + " bytes");
-            } else {
-                log("Error: Audio file not found after extraction!");
-            }
-        }
-
-        log("Step 2: Running Whisper (Traditional Chinese)...");
-        std::string whisperExe = depMgr.getWhisperPath();
-        std::string modelPath = depMgr.getWhisperModelPath();
-        
-        log("Checking Whisper files:");
-        log(" - Exe: " + whisperExe + (fs::exists(ToWide(whisperExe)) ? " [OK]" : " [MISSING]"));
-        log(" - Model: " + modelPath + (fs::exists(ToWide(modelPath)) ? " [OK]" : " [MISSING]"));
-        
-        // Redirect whisper stderr to a file for debugging
-        std::string whisperErrLog = audioWav + ".err.log";
-        // Fixed: changed --initial-prompt to --prompt based on your debug log
-        // Added -sow (split on word) for word-level precision
-        std::string whisperCmd = "\"" + whisperExe + "\" -m \"" + modelPath + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\" 2> \"" + whisperErrLog + "\"";
-        
-        log("Executing Whisper: " + whisperCmd);
-        int whisperResult = runSystemCommand(whisperCmd);
-        if (whisperResult != 0) {
-            log("Error: Whisper failed with code " + std::to_string(whisperResult));
-            std::ifstream errFile(ToWide(whisperErrLog).c_str());
-            if (errFile.is_open()) {
-                std::string errLine;
-                while (std::getline(errFile, errLine)) log("Whisper Err: " + errLine);
-                errFile.close();
-            }
-        }
-
-        log("Step 3: Detecting Silence...");
-        std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + inputUtf8 + "\" -af silencedetect=n=-40dB:d=0.2 -f null - 2> \"" + silenceLog + "\"";
-        runSystemCommand(silenceCmd);
-
-                log("Step 4: Analyzing Keywords...");
-
-                TranscriptionAnalyzer analyzer;
-
-                log("Looking for JSON at: " + whisperJson);
-
-                if (fs::exists(ToWide(whisperJson))) {
-
-                    log("Success: JSON found, size: " + std::to_string(fs::file_size(ToWide(whisperJson))) + " bytes");
-
-                    std::ifstream jsonFile(ToWide(whisperJson).c_str());
-
-                    if (jsonFile.is_open()) {
-
-                        std::stringstream ss; ss << jsonFile.rdbuf();
-
-                        std::string content = ss.str(); // Declare content here
-
-                        analyzer.parseJson(content);
-
-                        jsonFile.close();
-
-        
-
-                        log("--- Whisper Transcription ---");
-
-                        const auto& segments = analyzer.getSegments();
-
-                        if (segments.empty()) {
-
-                            log("(No segments parsed. Raw JSON Preview:)");
-
-                            log(content.substr(0, std::min((size_t)500, content.length())) + "...");
-
-                        }
-
-                        for (const auto& seg : segments) {                    char timeBuf[64];
-                    sprintf(timeBuf, "[%.2fs - %.2fs] ", seg.start, seg.end);
-                    log(std::string(timeBuf) + seg.text);
-                }
-                log("-----------------------------");
-            }
-        } else {
-            log("Error: Whisper JSON not found.");
-            // Read any remaining error log
-            std::ifstream errFile(ToWide(whisperErrLog).c_str());
-            if (errFile.is_open()) {
-                std::string errLine;
-                while (std::getline(errFile, errLine)) log("Whisper Debug: " + errLine);
-                errFile.close();
-            }
-        }
-
-        SilenceDetector sd;
-        std::ifstream logFile(ToWide(silenceLog).c_str());
-        if (logFile.is_open()) {
-            std::stringstream ss; ss << logFile.rdbuf();
-            sd.parseLog(ss.str());
-            logFile.close();
+        auto processVideo = [&](const std::string& input, const std::string& label) -> std::pair<double, double> {
+            if (input.empty()) return {0.0, -1.0};
+            log("Analyzing " + label + "...");
             
-            log("--- Silence Detection Log ---");
-            for (const auto& inter : sd.getSilenceIntervals()) {
-                char sBuf[128];
-                sprintf(sBuf, "Silence: %.3fs - %.3fs (Dur: %.3fs)", inter.start, inter.end, inter.duration);
-                log(sBuf);
+            double duration = 0.0;
+            std::string durLog = (systemTempDir / (label + "_dur.txt")).string();
+            std::string durCmd = "\"" + depMgr.getFFprobePath() + "\" -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"" + input + "\" > \"" + durLog + "\"";
+            if (runSystemCommand(durCmd) == 0) {
+                std::ifstream ifs(ToWide(durLog).c_str()); ifs >> duration; ifs.close(); fs::remove(ToWide(durLog));
             }
-            log("-----------------------------");
-        }
 
+            std::string audioWav = (systemTempDir / (label + "_temp.wav")).string();
+            std::string extractCmd;
+            if (duration > 20.0) {
+                log(label + ": Efficiently extracting head (5s) and tail (10s)...");
+                extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" "
+                             "-filter_complex \"[0:a]atrim=start=0:end=5[h];[0:a]atrim=start=" + std::to_string(duration - 10.0) + ":end=" + std::to_string(duration) + "[t];[h][t]concat=n=2:v=0:a=1\" "
+                             "-ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
+            } else {
+                extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" -ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
+            }
+            runSystemCommand(extractCmd);
+
+            std::string whisperJson = audioWav + ".json";
+            std::string whisperCmd = "\"" + depMgr.getWhisperPath() + "\" -m \"" + depMgr.getWhisperModelPath() + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\"";
+            runSystemCommand(whisperCmd);
+
+            std::string silenceLog = audioWav + ".silence.txt";
+            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" -af silencedetect=n=-40dB:d=0.2 -f null - 2> \"" + silenceLog + "\"";
+            runSystemCommand(silenceCmd);
+
+            TranscriptionAnalyzer analyzer;
+            std::ifstream jf(ToWide(whisperJson).c_str());
+            if (jf.is_open()) { std::stringstream ss; ss << jf.rdbuf(); analyzer.parseJson(ss.str()); jf.close(); }
+
+            SilenceDetector sd;
+            std::ifstream sf(ToWide(silenceLog).c_str());
+            if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
+
+            log("--- " + label + " Transcription ---");
+            for (const auto& seg : analyzer.getSegments()) {
+                char tB[64]; sprintf(tB, "[%.2fs - %.2fs] ", seg.start, seg.end);
+                log(std::string(tB) + seg.text);
+            }
+
+            const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
+            double kwStart = analyzer.findStartKeyword(actor.startKeywords);
+            double kwEnd = analyzer.findEndKeyword(actor.endKeywords);
+
+            double tS = 0.0;
+            if (kwStart > 0.0 && kwStart < 5.0) tS = kwStart;
+            else {
+                double p1 = sd.getFirstNonSilentPointAfter(0.0);
+                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.1);
+                tS = (p2 < 5.0 && p2 > 0.0) ? p2 : p1;
+            }
+
+            const auto& segments = analyzer.getSegments();
+            if (!segments.empty()) {
+                const auto& lastSeg = segments.back();
+                if (lastSeg.text.find("好") != std::string::npos || lastSeg.text.find("OK") != std::string::npos) {
+                    if (kwEnd == 0.0 || kwEnd > lastSeg.start) kwEnd = lastSeg.start;
+                }
+            }
+            double searchEndLimit = (kwEnd > 0.0) ? kwEnd : duration;
+            double tE = sd.getLastNonSilentPointBefore(searchEndLimit, tS);
+
+            fs::remove(ToWide(audioWav)); fs::remove(ToWide(whisperJson)); fs::remove(ToWide(silenceLog));
+            return {tS, tE};
+        };
+
+        auto resP = processVideo(m_previewPathBuf, "Preview");
+        auto resM = processVideo(m_mainPathBuf, "Main");
+
+        log("Step 5: Final Rendering...");
+        CommandBuilder cmd;
+        cmd.setExecutable(depMgr.getFFmpegPath());
+        cmd.setMainVideo(m_mainPathBuf);
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
-        double kwStart = analyzer.findStartKeyword(actor.startKeywords);
-        double kwEnd = analyzer.findEndKeyword(actor.endKeywords);
+        if (actor.introEnabled) cmd.setIntro(actor.introPath);
+        if (actor.trailerEnabled) cmd.setTrailer(actor.trailerPath);
+        if (actor.barEnabled) cmd.setBar(actor.barPath, "image");
+        cmd.setTrimRange(resM.first, resM.second);
+        cmd.setOutput(m_outputPathBuf);
 
-        const auto& segments = analyzer.getSegments();
-        if (!segments.empty()) {
-            const auto& lastSeg = segments.back();
-            if (lastSeg.text.find("好") != std::string::npos || lastSeg.text.find("OK") != std::string::npos) {
-                if (kwEnd == 0.0 || kwEnd > lastSeg.start) {
-                    kwEnd = lastSeg.start;
-                    log("Detected trailing 'Hao/OK', adjusting end point.");
-                }
-            }
-        }
+        if (runSystemCommand(cmd.build()) == 0) log("SUCCESS: BigB video created!");
+        else log("Error: Render failed.");
 
-        log("Keywords: StartRef=" + std::to_string(kwStart) + "s, EndRef=" + std::to_string(kwEnd) + "s");
-
-        // Logic for Start:
-        double searchStartFrom = 0.0;
-        if (kwStart > 0.0 && kwStart < 5.0) {
-            searchStartFrom = kwStart;
-            log("Countdown detected via Whisper at " + std::to_string(kwStart) + "s.");
-        } else {
-            if (kwStart >= 5.0) log("Warning: Countdown ignored as false positive (>5s).");
-            
-            // Refined Blind Skip Logic:
-            // p1 = Start of '3', p2 = Start of '2', p3 = Start of Actor
-            double p1 = sd.getFirstNonSilentPointAfter(0.0);
-            double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.1);
-            double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.1);
-            
-            if (p3 > 0.0 && p3 < 5.0) {
-                searchStartFrom = p3;
-                log("Blind skip: Skipped two sound bursts, starting at " + std::to_string(searchStartFrom) + "s.");
-            } else if (p2 > 0.0 && p2 < 5.0) {
-                searchStartFrom = p2;
-                log("Blind skip: Skipped one sound burst, starting at " + std::to_string(searchStartFrom) + "s.");
-            } else {
-                searchStartFrom = p1;
-                log("No clear bursts, starting at first sound: " + std::to_string(searchStartFrom) + "s.");
-            }
-        }
-        
-        tStart = searchStartFrom; 
-
-        double searchEndLimit = (kwEnd > 0.0) ? kwEnd : m_videoDuration;
-        tEnd = sd.getLastNonSilentPointBefore(searchEndLimit, tStart);
-        
-        if (tEnd <= tStart || tEnd > m_videoDuration) tEnd = m_videoDuration;
-
-        log("Auto-Detected precise points: Start=" + std::to_string(tStart) + "s, End=" + std::to_string(tEnd) + "s");
-
-        fs::remove(ToWide(audioWav));
-        fs::remove(ToWide(whisperJson));
-        fs::remove(ToWide(silenceLog));
-
-        CommandBuilder cmdBuilder;
-        cmdBuilder.setExecutable(depMgr.getFFmpegPath());
-        cmdBuilder.setMainVideo(inputUtf8);
-        if (actor.introEnabled) cmdBuilder.setIntro(actor.introPath);
-        if (actor.trailerEnabled) cmdBuilder.setTrailer(actor.trailerPath);
-        if (actor.barEnabled) cmdBuilder.setBar(actor.barPath, "image");
-        cmdBuilder.setTrimRange(tStart, tEnd);
-        cmdBuilder.setOutput(m_outputPathBuf);
-
-        std::string finalCmd = cmdBuilder.build();
-        log("Step 5: Executing Final FFmpeg Render...");
-        if (runSystemCommand(finalCmd) != 0) {
-            log("Error: Render failed.");
-        } else {
-            log("SUCCESS: Video created!");
-        }
         m_isProcessing = false;
         m_progress = 1.0f;
-    } catch (const std::exception& e) { 
-        log("Exception in pipeline: " + std::string(e.what()));
-        m_isProcessing = false; 
-    } catch (...) { 
-        log("Unknown error in pipeline.");
-        m_isProcessing = false; 
-    }
+    } catch (...) { m_isProcessing = false; }
 }
 
-void MainWindow::openFileDialog() {
-    OPENFILENAMEA ofn;
-    char szFile[260] = { 0 };
-    ZeroMemory(&ofn, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFile = szFile;
-    ofn.nMaxFile = sizeof(szFile);
-    ofn.lpstrFilter = "Video Files\0*.mp4;*.mov\0All Files\0*.*\0";
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
-    if (GetOpenFileNameA(&ofn) == TRUE) {
-        std::string utf8Path = ToUtf8(szFile);
-        strncpy(m_filePathBuf, utf8Path.c_str(), sizeof(m_filePathBuf) - 1);
-        log("Video selected: " + utf8Path);
-    }
-}
-
-unsigned int MainWindow::loadTextureFromFile(const char* filename) {
-    return 0; 
-}
+unsigned int MainWindow::loadTextureFromFile(const char* filename) { return 0; }
 
 void MainWindow::Render() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -349,30 +198,94 @@ void MainWindow::Render() {
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::Begin("Main Panel", nullptr, ImGuiWindowFlags_NoDecoration);
 
-    ImGui::Text("Full-Auto Video Automation Tool (Whisper Powered)");
+    ImGui::Text("Full-Auto Video Automation Tool (BigB)");
     ImGui::Separator();
 
-    if (ImGui::Button("Select Video Source")) openFileDialog();
-    ImGui::SameLine(); ImGui::TextUnformatted(m_filePathBuf);
-
-    ImGui::Separator();
-    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Fully Automated Workflow:");
-    ImGui::BulletText("Whisper AI: Detects start keywords (e.g., '3, 2').");
-    ImGui::BulletText("Whisper AI: Detects end keywords (e.g., 'Bye Bye').");
-    ImGui::BulletText("FFmpeg: Refines cuts with silence detection.");
-    ImGui::BulletText("Final Render: Composes intro, bar, and trailer.");
-
-    ImGui::Separator();
-    if (m_isProcessing) {
-        ImGui::Button("PROCESSING...", ImVec2(200, 40));
+    auto& actors = m_actorMgr.getActors();
+    ImGui::Text("Step 1: Select Actor Profile");
+    if (actors.empty()) {
+        ImGui::TextColored(ImVec4(1, 0, 0, 1), "No actors configured.");
     } else {
+        std::string preview = actors[m_currentActorIdx].name;
+        if (ImGui::BeginCombo("##ActorCombo", preview.c_str())) {
+            for (int n = 0; n < (int)actors.size(); n++) {
+                if (ImGui::Selectable(actors[n].name.c_str(), m_currentActorIdx == n)) m_currentActorIdx = n;
+            }
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Manage Actors...")) m_showActorEditor = true;
+
+    ImGui::Separator();
+    ImGui::Text("Step 2: Select Video Sources");
+    if (ImGui::Button("Browse Preview...")) {
+        std::string p = browseForFile("Video Files\0*.mp4;*.mov\0");
+        if (!p.empty()) strncpy(m_previewPathBuf, p.c_str(), 255);
+    }
+    ImGui::SameLine(); ImGui::TextUnformatted(m_previewPathBuf[0] == '\0' ? "(None)" : m_previewPathBuf);
+
+    if (ImGui::Button("Browse Main Feature...")) {
+        std::string p = browseForFile("Video Files\0*.mp4;*.mov\0");
+        if (!p.empty()) strncpy(m_mainPathBuf, p.c_str(), 255);
+    }
+    ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Efficiency Mode: Scanning head/tail only.");
+    
+    if (!m_isProcessing) {
         if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
+    } else {
+        ImGui::Button("PROCESSING...", ImVec2(200, 40));
     }
 
     ImGui::Text("Logs:");
     ImGui::InputTextMultiline("##logs", (char*)m_logBuffer.c_str(), m_logBuffer.size() + 1, ImVec2(-1, -1), ImGuiInputTextFlags_ReadOnly);
+
+    if (m_showActorEditor) {
+        ImGui::Begin("Actor Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
+        static int editingIdx = -1;
+        static char nB[128] = "", iB[256] = "", tB[256] = "", bB[256] = "";
+        auto loadToBufs = [&](const ActorConfig& c) {
+            strncpy(nB, c.name.c_str(), 127); strncpy(iB, c.introPath.c_str(), 255);
+            strncpy(tB, c.trailerPath.c_str(), 255); strncpy(bB, c.barPath.c_str(), 255);
+        };
+        ImGui::BeginChild("List", ImVec2(150, 200), true);
+        for (int i = 0; i < (int)actors.size(); i++) {
+            if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) { editingIdx = i; loadToBufs(actors[i]); }
+        }
+        ImGui::EndChild(); ImGui::SameLine();
+        ImGui::BeginGroup();
+        if (ImGui::Button("Add New")) { editingIdx = 999; ActorConfig ni; ni.name = "New"; loadToBufs(ni); }
+        if (editingIdx != -1) {
+            ImGui::InputText("Name", nB, 128);
+            ImGui::InputText("Intro", iB, 256); ImGui::SameLine(); if (ImGui::Button("B##I")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(iB, p.c_str(), 255); }
+            ImGui::InputText("Trailer", tB, 256); ImGui::SameLine(); if (ImGui::Button("B##T")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(tB, p.c_str(), 255); }
+            ImGui::InputText("Bar", bB, 256); ImGui::SameLine(); if (ImGui::Button("B##B")) { std::string p = browseForFile("*.png;*.mp4\0"); if(!p.empty()) strncpy(bB, p.c_str(), 255); }
+            if (ImGui::Button("Save")) {
+                ActorConfig c; c.name = nB; c.introPath = iB; c.trailerPath = tB; c.barPath = bB;
+                c.introEnabled = !c.introPath.empty(); c.trailerEnabled = !c.trailerPath.empty(); c.barEnabled = !c.barPath.empty();
+                c.startKeywords = {"3", "2", "三", "二"}; c.endKeywords = {"掰掰", "再見", "Bye", "謝謝"};
+                if (editingIdx == 999) m_actorMgr.addActor(c); else m_actorMgr.updateActor(editingIdx, c);
+                m_actorMgr.save(); editingIdx = -1;
+            }
+        }
+        ImGui::EndGroup();
+        if (ImGui::Button("Close")) m_showActorEditor = false;
+        ImGui::End();
+    }
     ImGui::End();
 }
 
+std::string MainWindow::browseForFile(const char* filter) {
+    OPENFILENAMEA ofn; char szFile[260] = { 0 };
+    ZeroMemory(&ofn, sizeof(ofn)); ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFile = szFile; ofn.nMaxFile = sizeof(szFile);
+    ofn.lpstrFilter = filter; ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
+    if (GetOpenFileNameA(&ofn) == TRUE) return ToUtf8(szFile);
+    return "";
+}
+
+void MainWindow::openFileDialog() {} 
 void MainWindow::openSaveDialog() {} 
-std::string MainWindow::browseForFile(const char* f) { return ""; } 

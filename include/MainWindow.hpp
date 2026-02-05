@@ -24,8 +24,10 @@ private:
     void* m_hwnd;
     
     // State
-    char m_filePathBuf[256] = "";
-    char m_outputPathBuf[256] = ""; // New: Output path buffer
+    char m_previewPathBuf[256] = "";
+    char m_mainPathBuf[256] = "";
+    char m_outputPathBuf[256] = ""; 
+    
     // Actor State
     ActorManager m_actorMgr;
     int m_currentActorIdx = 0;
