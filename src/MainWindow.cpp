@@ -241,35 +241,78 @@ void MainWindow::Render() {
     ImGui::Text("Logs:");
     ImGui::InputTextMultiline("##logs", (char*)m_logBuffer.c_str(), m_logBuffer.size() + 1, ImVec2(-1, -1), ImGuiInputTextFlags_ReadOnly);
 
+    // --- Actor Manager ---
     if (m_showActorEditor) {
         ImGui::Begin("Actor Asset Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
         static int editingIdx = -1;
+        static int assetEditIdx = -1;
+
         if (ImGui::BeginChild("ActorList", ImVec2(150, 300), true)) {
-            for (int i = 0; i < (int)actors.size(); i++) if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) editingIdx = i;
+            for (int i = 0; i < (int)actors.size(); i++) if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) { editingIdx = i; assetEditIdx = -1; }
             ImGui::EndChild();
         }
         ImGui::SameLine();
         if (editingIdx != -1) {
             auto& a = actors[editingIdx];
             ImGui::BeginGroup();
-            ImGui::InputText("Actor Name", (char*)a.name.c_str(), a.name.capacity());
+            
+            char nB[128]; strncpy(nB, a.name.c_str(), 127);
+            if (ImGui::InputText("Actor Name", nB, 128)) a.name = nB;
+            
             ImGui::Separator();
             ImGui::Text("Assets:");
             for (int i = 0; i < (int)a.assets.size(); i++) {
                 auto& asset = a.assets[i];
                 ImGui::PushID(i);
-                ImGui::BulletText("%s", asset.name.c_str());
-                ImGui::SameLine(); if (ImGui::Button("Edit")) { /* Show popup for asset */ }
-                ImGui::SameLine(); if (ImGui::Button("X")) { a.assets.erase(a.assets.begin() + i); }
+                ImGui::Checkbox("##en", &asset.enabled); ImGui::SameLine();
+                ImGui::Text("%s", asset.name.c_str()); ImGui::SameLine();
+                if (ImGui::Button("Edit")) assetEditIdx = i; ImGui::SameLine();
+                if (ImGui::Button("X")) { a.assets.erase(a.assets.begin() + i); assetEditIdx = -1; }
                 ImGui::PopID();
             }
             if (ImGui::Button("Add New Asset")) { 
-                AssetConfig na; na.name = "New Asset"; a.assets.push_back(na); 
+                AssetConfig na; na.name = "New Asset"; a.assets.push_back(na); assetEditIdx = (int)a.assets.size() - 1;
             }
             if (ImGui::Button("Save Actor")) m_actorMgr.save();
             ImGui::EndGroup();
+
+            // --- Individual Asset Editor Popup ---
+            if (assetEditIdx != -1 && assetEditIdx < (int)a.assets.size()) {
+                auto& asset = a.assets[assetEditIdx];
+                ImGui::SetNextWindowSize(ImVec2(400, 450), ImGuiCond_Appearing);
+                ImGui::Begin("Edit Asset Properties", nullptr, ImGuiWindowFlags_NoCollapse);
+                
+                char abB[128]; strncpy(abB, asset.name.c_str(), 127);
+                if (ImGui::InputText("Asset Name", abB, 128)) asset.name = abB;
+
+                char apB[256]; strncpy(apB, asset.path.c_str(), 255);
+                ImGui::InputText("Path", apB, 256); 
+                ImGui::SameLine(); if (ImGui::Button("B##ap")) { std::string p = browseForFile("*.mp4;*.mov;*.png\0"); if(!p.empty()) asset.path = p; }
+
+                const char* items[] = { "Before Preview", "Between Preview/Main", "After Main", "Always On Top" };
+                int current_item = (int)asset.placement;
+                if (ImGui::Combo("Placement", &current_item, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current_item;
+
+                ImGui::Separator();
+                ImGui::Text("Transform:");
+                ImGui::DragInt("X Offset", &asset.x);
+                ImGui::DragInt("Y Offset", &asset.y);
+                
+                ImGui::Separator();
+                ImGui::Text("Effects:");
+                ImGui::DragFloat("Fade In (s)", &asset.fadeIn, 0.1f, 0.0f, 5.0f);
+                ImGui::DragFloat("Fade Out (s)", &asset.fadeOut, 0.1f, 0.0f, 5.0f);
+                
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0, 1, 1, 1), "Sequence Timing:");
+                ImGui::DragFloat("Overlap Next (s)", &asset.overlapNext, 0.1f, 0.0f, 5.0f);
+                ImGui::TextWrapped("Overlap Next: How many seconds the NEXT clip should start BEFORE this one ends (useful for fades).");
+
+                if (ImGui::Button("OK", ImVec2(120, 0))) assetEditIdx = -1;
+                ImGui::End();
+            }
         }
-        if (ImGui::Button("Close")) m_showActorEditor = false;
+        if (ImGui::Button("Close Manager")) m_showActorEditor = false;
         ImGui::End();
     }
     ImGui::End();
@@ -285,4 +328,4 @@ std::string MainWindow::browseForFile(const char* filter) {
 }
 
 void MainWindow::openFileDialog() {} 
-void MainWindow::openSaveDialog() {} 
+void MainWindow::openSaveDialog() {}
