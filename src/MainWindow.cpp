@@ -108,23 +108,35 @@ void MainWindow::runProcessingPipeline() {
                 std::ifstream ifs(ToWide(durLog).c_str()); ifs >> duration; ifs.close(); fs::remove(ToWide(durLog));
             }
 
+            // 1. Optimized Audio Extraction (Head 5s + Tail 10s)
             std::string audioWav = (systemTempDir / (label + "_temp.wav")).string();
+            const double HEAD_SIZE = 5.0;
+            const double TAIL_SIZE = 10.0;
+            bool isLong = (duration > (HEAD_SIZE + TAIL_SIZE + 5.0));
+
             std::string extractCmd;
-            if (duration > 20.0) {
+            if (isLong) {
+                log(label + ": Efficiency mode - extracting markers only...");
                 extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" "
-                             "-filter_complex \"[0:a]atrim=start=0:end=5[h];[0:a]atrim=start=" + std::to_string(duration - 10.0) + ":end=" + std::to_string(duration) + "[t];[h][t]concat=n=2:v=0:a=1\" "
+                             "-filter_complex \"[0:a]atrim=start=0:end=" + std::to_string(HEAD_SIZE) + "[h];"
+                             "[0:a]atrim=start=" + std::to_string(duration - TAIL_SIZE) + ":end=" + std::to_string(duration) + "[t];"
+                             "[h][t]concat=n=2:v=0:a=1\" "
                              "-ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
             } else {
                 extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" -ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
             }
             runSystemCommand(extractCmd);
 
+            // 2. Whisper
             std::string whisperJson = audioWav + ".json";
             std::string whisperCmd = "\"" + depMgr.getWhisperPath() + "\" -m \"" + depMgr.getWhisperModelPath() + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\"";
             runSystemCommand(whisperCmd);
 
+            // 3. Silence Detection (Scan only head and tail of ORIGINAL for speed)
             std::string silenceLog = audioWav + ".silence.txt";
-            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" -af silencedetect=n=-40dB:d=0.05 -f null - 2> \"" + silenceLog + "\"";
+            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
+                                     "-af \"aselect='lt(t," + std::to_string(HEAD_SIZE + 2.0) + ")+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-40dB:d=0.05\" "
+                                     "-f null - 2> \"" + silenceLog + "\"";
             runSystemCommand(silenceCmd);
 
             TranscriptionAnalyzer analyzer;
@@ -136,28 +148,43 @@ void MainWindow::runProcessingPipeline() {
             if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
 
             const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
-            double kwStart = analyzer.findStartKeyword(actor.startKeywords);
-            double kwEnd = analyzer.findEndKeyword(actor.endKeywords);
+            double rawStart = analyzer.findStartKeyword(actor.startKeywords);
+            double rawEnd = analyzer.findEndKeyword(actor.endKeywords);
 
+            // --- CRITICAL FIX: Map local timestamps to global ---
+            double globalKwStart = rawStart;
+            double globalKwEnd = rawEnd;
+
+            if (isLong) {
+                if (rawStart > HEAD_SIZE) globalKwStart = (rawStart - HEAD_SIZE) + (duration - TAIL_SIZE);
+                if (rawEnd > HEAD_SIZE) globalKwEnd = (rawEnd - HEAD_SIZE) + (duration - TAIL_SIZE);
+                else if (rawEnd > 0.0) globalKwEnd = rawEnd; 
+            }
+
+            // Logic for Start
             double tS = 0.0;
-            if (kwStart > 0.0 && kwStart < 5.0) {
-                tS = sd.getFirstNonSilentPointAfter(kwStart + 0.05);
+            if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
+                tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
             } else {
                 double p1 = sd.getFirstNonSilentPointAfter(0.0);
                 double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.1);
-                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.1);
-                tS = (p3 < 5.0 && p3 > 0.0) ? p3 : ((p2 < 5.0 && p2 > 0.0) ? p2 : p1);
+                tS = (p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1;
             }
 
+            // Logic for End
             const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();
                 if (lastSeg.text.find("好") != std::string::npos || lastSeg.text.find("OK") != std::string::npos) {
-                    if (kwEnd == 0.0 || kwEnd > lastSeg.start) kwEnd = lastSeg.start;
+                    double globalLastSegStart = lastSeg.start;
+                    if (isLong && lastSeg.start > HEAD_SIZE) globalLastSegStart = (lastSeg.start - HEAD_SIZE) + (duration - TAIL_SIZE);
+                    if (globalKwEnd == 0.0 || globalKwEnd > globalLastSegStart) globalKwEnd = globalLastSegStart;
                 }
             }
-            double searchEndLimit = (kwEnd > 0.0) ? kwEnd : duration;
+            double searchEndLimit = (globalKwEnd > 0.0) ? globalKwEnd : duration;
             double tE = sd.getLastNonSilentPointBefore(searchEndLimit, tS);
+
+            log(label + " mapped points: Start=" + std::to_string(tS) + "s, End=" + std::to_string(tE) + "s");
 
             fs::remove(ToWide(audioWav)); fs::remove(ToWide(whisperJson)); fs::remove(ToWide(silenceLog));
             return {tS, tE};
@@ -179,7 +206,7 @@ void MainWindow::runProcessingPipeline() {
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
         if (actor.introEnabled) cmd.setIntro(actor.introPath);
         if (actor.trailerEnabled) cmd.setTrailer(actor.trailerPath);
-        if (actor.barEnabled) cmd.setBar(actor.barPath, "video"); // Treat as video for alpha
+        if (actor.barEnabled) cmd.setBar(actor.barPath, "video"); 
 
         cmd.setOutput(m_outputPathBuf);
 
@@ -233,7 +260,7 @@ void MainWindow::Render() {
     ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
 
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Efficiency Mode: High-Precision Scanning Enabled.");
+    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Efficiency Mode: High-Precision Mapping Active.");
     
     if (!m_isProcessing) {
         if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
@@ -289,4 +316,4 @@ std::string MainWindow::browseForFile(const char* filter) {
 }
 
 void MainWindow::openFileDialog() {} 
-void MainWindow::openSaveDialog() {}
+void MainWindow::openSaveDialog() {} 
