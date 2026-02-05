@@ -61,71 +61,75 @@ bool TranscriptionAnalyzer::parseSrt(const std::string& srtContent) {
 bool TranscriptionAnalyzer::parseJson(const std::string& jsonContent) {
     m_segments.clear();
     
-    // Look for the start of the segments array
-    size_t pos = jsonContent.find("\"transcription\":");
-    if (pos == std::string::npos) pos = 0; // Fallback to start of file
-
-    while (true) {
+    size_t pos = 0;
+    while ((pos = jsonContent.find("\"text\":", pos)) != std::string::npos) {
         TranscriptionSegment seg;
         
-        // Find next "text"
-        size_t textKey = jsonContent.find("\"text\":", pos);
-        if (textKey == std::string::npos) break;
-        
-        // Extract text content
-        size_t quoteStart = jsonContent.find("\"", textKey + 7);
+        // 1. Extract Text
+        size_t quoteStart = jsonContent.find("\"", pos + 7);
         if (quoteStart == std::string::npos) break;
         quoteStart++;
         size_t quoteEnd = jsonContent.find("\"", quoteStart);
         if (quoteEnd == std::string::npos) break;
         seg.text = jsonContent.substr(quoteStart, quoteEnd - quoteStart);
-
-        // Look for timing info (could be "start"/"end" or "from"/"to" inside "offsets")
-        // We look backwards or forwards within a small window around the text
-        size_t searchPos = jsonContent.rfind("{", textKey);
         
-        // Try to find start time: "start": or "from":
-        size_t startKey = jsonContent.find("\"start\":", searchPos);
-        if (startKey == std::string::npos) startKey = jsonContent.find("\"from\":", searchPos);
+        // Skip some internal markers
+        if (seg.text == "ctx" || seg.text.find("[") != std::string::npos) {
+            pos = quoteEnd + 1;
+            continue;
+        }
+
+        // 2. Look for Timing inside "offsets"
+        size_t objStart = jsonContent.rfind("{", pos);
         
-        if (startKey != std::string::npos) {
-            size_t valStart = jsonContent.find_first_of("0123456789", startKey);
-            size_t valEnd = jsonContent.find_first_not_of("0123456789.", valStart);
-            seg.start = std::stod(jsonContent.substr(valStart, valEnd - valStart));
+        // whisper.cpp uses "from" and "to" inside "offsets" in milliseconds
+        size_t fromKey = jsonContent.find("\"from\":", objStart);
+        size_t toKey = jsonContent.find("\"to\":", objStart);
+        
+        if (fromKey != std::string::npos && toKey != std::string::npos) {
+            auto getVal = [&](size_t k) {
+                size_t vs = jsonContent.find_first_of("0123456789", k);
+                size_t ve = jsonContent.find_first_not_of("0123456789.", vs); // Added dot for decimal
+                std::string vStr = jsonContent.substr(vs, ve - vs);
+                try { return std::stod(vStr); } catch (...) { return 0.0; }
+            };
+            seg.start = getVal(fromKey) / 1000.0;
+            seg.end = getVal(toKey) / 1000.0;
+        } else {
+            // Fallback for top-level "start"/"end"
+            size_t sKey = jsonContent.find("\"start\":", objStart);
+            size_t eKey = jsonContent.find("\"end\":", objStart);
+            if (sKey != std::string::npos && eKey != std::string::npos) {
+                auto getVal = [&](size_t k) {
+                    size_t vs = jsonContent.find_first_of("0123456789", k);
+                    size_t ve = jsonContent.find_first_not_of("0123456789.", vs);
+                    return std::stod(jsonContent.substr(vs, ve - vs));
+                };
+                double s = getVal(sKey);
+                double e = getVal(eKey);
+                seg.start = (s > 500.0) ? s / 1000.0 : s;
+                seg.end = (e > 500.0) ? e / 1000.0 : e;
+            }
         }
 
-        // Try to find end time: "end": or "to":
-        size_t endKey = jsonContent.find("\"end\":", startKey != std::string::npos ? startKey : searchPos);
-        if (endKey == std::string::npos) endKey = jsonContent.find("\"to\":", searchPos);
-
-        if (endKey != std::string::npos) {
-            size_t valStart = jsonContent.find_first_of("0123456789", endKey);
-            size_t valEnd = jsonContent.find_first_not_of("0123456789.", valStart);
-            seg.end = std::stod(jsonContent.substr(valStart, valEnd - valStart));
+        if (!seg.text.empty()) {
+            m_segments.push_back(seg);
         }
-
-        // Convert ms to s if needed (whisper uses ms in some versions)
-        if (seg.start > 1000.0 || seg.end > 1000.0) {
-            seg.start /= 1000.0;
-            seg.end /= 1000.0;
-        }
-
-        m_segments.push_back(seg);
         pos = quoteEnd + 1;
     }
     return !m_segments.empty();
 }
 
 double TranscriptionAnalyzer::findStartKeyword(const std::vector<std::string>& keywords) const {
-    double lastStart = -1.0;
+    double lastEnd = -1.0;
     for (const auto& segment : m_segments) {
         for (const auto& kw : keywords) {
             if (segment.text.find(kw) != std::string::npos) {
-                lastStart = segment.start;
+                lastEnd = segment.end; // Use segment end
             }
         }
     }
-    return (lastStart < 0.0) ? 0.0 : lastStart;
+    return (lastEnd < 0.0) ? 0.0 : lastEnd;
 }
 
 double TranscriptionAnalyzer::findEndKeyword(const std::vector<std::string>& keywords) const {

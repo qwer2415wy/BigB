@@ -152,7 +152,8 @@ void MainWindow::runProcessingPipeline() {
         // Redirect whisper stderr to a file for debugging
         std::string whisperErrLog = audioWav + ".err.log";
         // Fixed: changed --initial-prompt to --prompt based on your debug log
-        std::string whisperCmd = "\"" + whisperExe + "\" -m \"" + modelPath + "\" -f \"" + audioWav + "\" -oj -l zh --prompt \"以下是繁體中文內容。\" 2> \"" + whisperErrLog + "\"";
+        // Added -sow (split on word) for word-level precision
+        std::string whisperCmd = "\"" + whisperExe + "\" -m \"" + modelPath + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\" 2> \"" + whisperErrLog + "\"";
         
         log("Executing Whisper: " + whisperCmd);
         int whisperResult = runSystemCommand(whisperCmd);
@@ -249,8 +250,22 @@ void MainWindow::runProcessingPipeline() {
 
         log("Keywords: StartRef=" + std::to_string(kwStart) + "s, EndRef=" + std::to_string(kwEnd) + "s");
 
-        double searchStartFrom = (kwStart > 0.0) ? kwStart : 2.0;
-        tStart = sd.getFirstNonSilentPointAfter(searchStartFrom + 0.3); 
+        // Logic for Start:
+        double searchStartFrom = 0.0;
+        // If kwStart is found and it's within the first 5 seconds, we trust it's a countdown.
+        // If it's after 5s, it's likely a false positive (like matching "一" in a sentence).
+        if (kwStart > 0.0 && kwStart < 5.0) {
+            searchStartFrom = kwStart;
+            log("Countdown detected at " + std::to_string(kwStart) + "s. Skipping to next speech.");
+        } else {
+            if (kwStart >= 5.0) {
+                log("Warning: Countdown detected too late (" + std::to_string(kwStart) + "s). Ignoring as false positive.");
+            }
+            searchStartFrom = 0.0;
+            log("Searching for first speech from 0.0s...");
+        }
+        
+        tStart = sd.getFirstNonSilentPointAfter(searchStartFrom); 
 
         double searchEndLimit = (kwEnd > 0.0) ? kwEnd : m_videoDuration;
         tEnd = sd.getLastNonSilentPointBefore(searchEndLimit, tStart);

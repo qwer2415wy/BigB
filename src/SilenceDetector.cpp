@@ -50,9 +50,9 @@ double SilenceDetector::getFirstNonSilentPointAfter(double timestamp, double pad
 
     for (const auto& interval : m_intervals) {
         // If the silence interval ends after our search timestamp
-        // And the silence was long enough (at least 0.3s) to be a real break after countdown
-        if (interval.end > timestamp && interval.duration > 0.3) {
-            return std::max(0.0, interval.end - 0.05); 
+        // Reduced threshold from 0.3s to 0.1s to be more sensitive to speech starts
+        if (interval.end > timestamp && interval.duration > 0.1) {
+            return std::max(0.0, interval.end - 0.1); 
         }
     }
 

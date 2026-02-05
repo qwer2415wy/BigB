@@ -59,7 +59,7 @@ bool ActorManager::load(const std::string& fileName) {
         def.trailerEnabled = false;
         def.barPath = "";
         def.barEnabled = false;
-        def.startKeywords = {"3", "2", "1", "三", "二", "一", "Three", "Two", "One", "start", "開始"};
+        def.startKeywords = {"3", "2", "三", "二", "Three", "Two", "start", "開始"};
         def.endKeywords = {"掰掰", "再見", "Bye", "謝謝"};
         m_actors.push_back(def);
     }
