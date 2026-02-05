@@ -45,17 +45,14 @@ bool SilenceDetector::parseLog(const std::string& ffmpegLog) {
 }
 
 double SilenceDetector::getFirstNonSilentPointAfter(double timestamp, double padding) const {
-    // If no silence is detected, just return the timestamp
     if (m_intervals.empty()) return timestamp;
 
     for (const auto& interval : m_intervals) {
-        // If the silence interval ends after our search timestamp
-        // Reduced threshold from 0.3s to 0.1s to be more sensitive to speech starts
-        if (interval.end > timestamp && interval.duration > 0.1) {
-            return std::max(0.0, interval.end - 0.1); 
+        // Find the first silence that ENDS after the given timestamp
+        if (interval.end > (timestamp + 0.05)) {
+            return std::max(0.0, interval.end - 0.05); 
         }
     }
-
     return timestamp;
 }
 

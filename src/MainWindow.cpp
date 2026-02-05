@@ -252,17 +252,25 @@ void MainWindow::runProcessingPipeline() {
 
         // Logic for Start:
         double searchStartFrom = 0.0;
-        // If kwStart is found and it's within the first 5 seconds, we trust it's a countdown.
-        // If it's after 5s, it's likely a false positive (like matching "一" in a sentence).
         if (kwStart > 0.0 && kwStart < 5.0) {
             searchStartFrom = kwStart;
-            log("Countdown detected at " + std::to_string(kwStart) + "s. Skipping to next speech.");
+            log("Countdown detected via Whisper at " + std::to_string(kwStart) + "s.");
         } else {
-            if (kwStart >= 5.0) {
-                log("Warning: Countdown detected too late (" + std::to_string(kwStart) + "s). Ignoring as false positive.");
+            if (kwStart >= 5.0) log("Warning: Countdown ignored as false positive (>5s).");
+            
+            // "Blind skip" logic: Find the second silence end in the first 5 seconds.
+            // This assumes [Silence] -> 3 -> [Silence] -> 2 -> [Silence] -> Actor.
+            double firstBurstEnd = sd.getFirstNonSilentPointAfter(0.0);
+            double secondBurstEnd = sd.getFirstNonSilentPointAfter(firstBurstEnd + 0.1);
+            
+            // Only skip if these bursts are within the early part of the video
+            if (secondBurstEnd < 5.0 && secondBurstEnd > firstBurstEnd) {
+                searchStartFrom = secondBurstEnd;
+                log("Blind skip: Skipped two sound bursts (3, 2) to start at " + std::to_string(searchStartFrom) + "s.");
+            } else {
+                searchStartFrom = 0.0;
+                log("No clear countdown bursts found, starting from 0.0s.");
             }
-            searchStartFrom = 0.0;
-            log("Searching for first speech from 0.0s...");
         }
         
         tStart = sd.getFirstNonSilentPointAfter(searchStartFrom); 
