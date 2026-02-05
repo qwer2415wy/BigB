@@ -174,15 +174,27 @@ void MainWindow::runProcessingPipeline() {
         log("Step 5: Final Rendering...");
         CommandBuilder cmd;
         cmd.setExecutable(depMgr.getFFmpegPath());
+        
+        // 1. Preview
+        if (m_previewPathBuf[0] != '\0') {
+            cmd.setPreview(m_previewPathBuf);
+            cmd.setPreviewTrim(resP.first, resP.second);
+        }
+
+        // 2. Main Feature
         cmd.setMainVideo(m_mainPathBuf);
+        cmd.setMainTrim(resM.first, resM.second);
+
+        // 3. Actor Assets (Intro is between Preview and Main)
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
         if (actor.introEnabled) cmd.setIntro(actor.introPath);
         if (actor.trailerEnabled) cmd.setTrailer(actor.trailerPath);
         if (actor.barEnabled) cmd.setBar(actor.barPath, "image");
-        cmd.setTrimRange(resM.first, resM.second);
+
         cmd.setOutput(m_outputPathBuf);
 
-        if (runSystemCommand(cmd.build()) == 0) log("SUCCESS: BigB video created!");
+        std::string finalCmd = cmd.build();
+        if (runSystemCommand(finalCmd) == 0) log("SUCCESS: BigB video created!");
         else log("Error: Render failed.");
 
         m_isProcessing = false;
