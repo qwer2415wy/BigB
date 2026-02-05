@@ -41,7 +41,8 @@ std::string CommandBuilder::build() const {
     if (m_mainVideoPath.empty() || m_outputPath.empty()) return "Error: Missing paths.";
 
     std::ostringstream cmd;
-    cmd << "\"" << sanitizePath(m_ffmpegExe) << "\" -y ";
+    // Added -hwaccel auto for hardware acceleration if available
+    cmd << "\"" << sanitizePath(m_ffmpegExe) << "\" -hwaccel auto -y ";
 
     int idxPreview = -1, idxIntro = -1, idxMain = -1, idxTrailer = -1, idxBar = -1;
     int cur = 0;
