@@ -3,21 +3,29 @@
 
 #include <string>
 #include <vector>
-#include <map>
+
+enum class AssetPlacement {
+    BEFORE_PREVIEW,     // 最一開始
+    BETWEEN_P_M,        // 預告與正片之間
+    AFTER_MAIN,         // 結尾
+    ALWAYS_ON_TOP       // 全局疊加 (如 Bar)
+};
+
+struct AssetConfig {
+    std::string name;
+    std::string path;
+    AssetPlacement placement = AssetPlacement::BETWEEN_P_M;
+    int x = 0;
+    int y = 0;
+    float fadeIn = 0.0f;
+    float fadeOut = 0.0f;
+    float overlapNext = 0.0f; // 緩出時，下一個片段提前開始的秒數
+    bool enabled = true;
+};
 
 struct ActorConfig {
     std::string name;
-    
-    // Assets with enable flags
-    std::string introPath;
-    bool introEnabled = false;
-
-    std::string trailerPath;
-    bool trailerEnabled = false;
-
-    std::string barPath;
-    bool barEnabled = false;
-
+    std::vector<AssetConfig> assets;
     std::vector<std::string> startKeywords;
     std::vector<std::string> endKeywords;
 };
@@ -25,20 +33,16 @@ struct ActorConfig {
 class ActorManager {
 public:
     ActorManager();
-    
-    bool load(const std::string& filePath = "actors.json");
-    bool save(const std::string& filePath = "actors.json");
+    bool load(const std::string& fileName = "actors.json");
+    bool save(const std::string& fileName = "actors.json");
 
-    const std::vector<ActorConfig>& getActors() const { return m_actors; }
+    std::vector<ActorConfig>& getActors() { return m_actors; }
     void addActor(const ActorConfig& config);
     void updateActor(int index, const ActorConfig& config);
     void removeActor(int index);
 
 private:
     std::vector<ActorConfig> m_actors;
-    
-    // Simple JSON parsing/serialization for ActorConfig
-    // Since we don't have a library, I'll use simple string manipulation or we can just use the same regex trick.
 };
 
-#endif // ACTOR_MANAGER_HPP
+#endif

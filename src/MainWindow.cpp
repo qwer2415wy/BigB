@@ -109,7 +109,6 @@ void MainWindow::runProcessingPipeline() {
                 std::ifstream ifs(ToWide(durLog).c_str()); ifs >> duration; ifs.close(); fs::remove(ToWide(durLog));
             }
 
-            // 1. Audio Extraction
             std::string audioWav = (systemTempDir / (label + "_temp.wav")).string();
             const double HEAD_SIZE = 5.0;
             const double TAIL_SIZE = 10.0;
@@ -128,13 +127,11 @@ void MainWindow::runProcessingPipeline() {
             runSystemCommand(extractCmd);
             m_progress = progBase + 0.15f;
 
-            // 2. Whisper
             std::string whisperJson = audioWav + ".json";
             std::string whisperCmd = "\"" + depMgr.getWhisperPath() + "\" -m \"" + depMgr.getWhisperModelPath() + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\"";
             runSystemCommand(whisperCmd);
             m_progress = progBase + 0.25f;
 
-            // 3. Silence Detection (More stable 0.1s threshold)
             std::string silenceLog = audioWav + ".silence.txt";
             std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
                                      "-af \"aselect='lt(t," + std::to_string(HEAD_SIZE + 2.0) + ")+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-40dB:d=0.1\" "
@@ -161,19 +158,16 @@ void MainWindow::runProcessingPipeline() {
                 else if (rawEnd > 0.0) globalKwEnd = rawEnd; 
             }
 
-            // START LOGIC: Refined to kill "2"
             double tS = 0.0;
             if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
-                // If countdown found, jump to the NEXT silence end
                 tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
             } else {
-                double p1 = sd.getFirstNonSilentPointAfter(0.0); // 3 start
-                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2); // 2 start
-                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2); // Actor start
+                double p1 = sd.getFirstNonSilentPointAfter(0.0);
+                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
+                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
                 tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
             }
 
-            // END LOGIC
             const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();
@@ -194,22 +188,15 @@ void MainWindow::runProcessingPipeline() {
         auto resP = processVideo(m_previewPathBuf, "Preview", 0.0f);
         auto resM = processVideo(m_mainPathBuf, "Main", 0.4f);
 
-        log("Step 5: Final Hardware-Accelerated Rendering...");
+        log("Step 5: Final Rendering...");
         m_progress = 0.85f;
         CommandBuilder cmd;
         cmd.setExecutable(depMgr.getFFmpegPath());
-        if (m_previewPathBuf[0] != '\0') {
-            cmd.setPreview(m_previewPathBuf);
-            cmd.setPreviewTrim(resP.first, resP.second);
-        }
-        cmd.setMainVideo(m_mainPathBuf);
-        cmd.setMainTrim(resM.first, resM.second);
+        if (m_previewPathBuf[0] != '\0') cmd.setPreview(m_previewPathBuf, resP.first, resP.second);
+        cmd.setMainVideo(m_mainPathBuf, resM.first, resM.second);
 
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
-        if (actor.introEnabled) cmd.setIntro(actor.introPath);
-        if (actor.trailerEnabled) cmd.setTrailer(actor.trailerPath);
-        if (actor.barEnabled) cmd.setBar(actor.barPath, "video"); 
-
+        cmd.setActorAssets(actor.assets);
         cmd.setOutput(m_outputPathBuf);
 
         if (runSystemCommand(cmd.build()) == 0) log("SUCCESS: BigB video created!");
@@ -224,8 +211,7 @@ unsigned int MainWindow::loadTextureFromFile(const char* filename) { return 0; }
 
 void MainWindow::Render() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);
-    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::SetNextWindowPos(viewport->WorkPos); ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::Begin("Main Panel", nullptr, ImGuiWindowFlags_NoDecoration);
 
     ImGui::Text("Full-Auto Video Automation Tool (BigB)");
@@ -233,75 +219,56 @@ void MainWindow::Render() {
 
     auto& actors = m_actorMgr.getActors();
     ImGui::Text("Step 1: Select Actor Profile");
-    if (actors.empty()) {
-        ImGui::TextColored(ImVec4(1, 0, 0, 1), "No actors configured.");
-    } else {
-        std::string preview = actors[m_currentActorIdx].name;
-        if (ImGui::BeginCombo("##ActorCombo", preview.c_str())) {
-            for (int n = 0; n < (int)actors.size(); n++) {
-                if (ImGui::Selectable(actors[n].name.c_str(), m_currentActorIdx == n)) m_currentActorIdx = n;
-            }
+    if (!actors.empty()) {
+        if (ImGui::BeginCombo("##ActorCombo", actors[m_currentActorIdx].name.c_str())) {
+            for (int n = 0; n < (int)actors.size(); n++) if (ImGui::Selectable(actors[n].name.c_str(), m_currentActorIdx == n)) m_currentActorIdx = n;
             ImGui::EndCombo();
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Manage Actors...")) m_showActorEditor = true;
+    ImGui::SameLine(); if (ImGui::Button("Manage Actors...")) m_showActorEditor = true;
 
     ImGui::Separator();
     ImGui::Text("Step 2: Select Video Sources");
-    if (ImGui::Button("Browse Preview...")) {
-        std::string p = browseForFile("Video Files\0*.mp4;*.mov\0");
-        if (!p.empty()) strncpy(m_previewPathBuf, p.c_str(), 255);
-    }
+    if (ImGui::Button("Browse Preview...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_previewPathBuf, p.c_str(), 255); }
     ImGui::SameLine(); ImGui::TextUnformatted(m_previewPathBuf[0] == '\0' ? "(None)" : m_previewPathBuf);
-
-    if (ImGui::Button("Browse Main Feature...")) {
-        std::string p = browseForFile("Video Files\0*.mp4;*.mov\0");
-        if (!p.empty()) strncpy(m_mainPathBuf, p.c_str(), 255);
-    }
+    if (ImGui::Button("Browse Main Feature...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_mainPathBuf, p.c_str(), 255); }
     ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
 
     ImGui::Separator();
-    
-    if (m_isProcessing) {
-        ImGui::ProgressBar(m_progress, ImVec2(-1, 0));
-        ImGui::TextColored(ImVec4(1, 1, 0, 1), "Processing... Please wait.");
-    } else {
-        if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
-    }
+    if (m_isProcessing) { ImGui::ProgressBar(m_progress, ImVec2(-1, 0)); ImGui::TextColored(ImVec4(1, 1, 0, 1), "Processing..."); }
+    else if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
 
     ImGui::Text("Logs:");
     ImGui::InputTextMultiline("##logs", (char*)m_logBuffer.c_str(), m_logBuffer.size() + 1, ImVec2(-1, -1), ImGuiInputTextFlags_ReadOnly);
 
     if (m_showActorEditor) {
-        ImGui::Begin("Actor Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::Begin("Actor Asset Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
         static int editingIdx = -1;
-        static char nB[128] = "", iB[256] = "", tB[256] = "", bB[256] = "";
-        auto loadToBufs = [&](const ActorConfig& c) {
-            strncpy(nB, c.name.c_str(), 127); strncpy(iB, c.introPath.c_str(), 255);
-            strncpy(tB, c.trailerPath.c_str(), 255); strncpy(bB, c.barPath.c_str(), 255);
-        };
-        ImGui::BeginChild("List", ImVec2(150, 200), true);
-        for (int i = 0; i < (int)actors.size(); i++) {
-            if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) { editingIdx = i; loadToBufs(actors[i]); }
+        if (ImGui::BeginChild("ActorList", ImVec2(150, 300), true)) {
+            for (int i = 0; i < (int)actors.size(); i++) if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) editingIdx = i;
+            ImGui::EndChild();
         }
-        ImGui::EndChild(); ImGui::SameLine();
-        ImGui::BeginGroup();
-        if (ImGui::Button("Add New")) { editingIdx = 999; ActorConfig ni; ni.name = "New"; loadToBufs(ni); }
+        ImGui::SameLine();
         if (editingIdx != -1) {
-            ImGui::InputText("Name", nB, 128);
-            ImGui::InputText("Intro", iB, 256); ImGui::SameLine(); if (ImGui::Button("B##I")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(iB, p.c_str(), 255); }
-            ImGui::InputText("Trailer", tB, 256); ImGui::SameLine(); if (ImGui::Button("B##T")) { std::string p = browseForFile("*.mp4\0"); if(!p.empty()) strncpy(tB, p.c_str(), 255); }
-            ImGui::InputText("Bar", bB, 256); ImGui::SameLine(); if (ImGui::Button("B##B")) { std::string p = browseForFile("*.png;*.mov;*.mp4\0"); if(!p.empty()) strncpy(bB, p.c_str(), 255); }
-            if (ImGui::Button("Save")) {
-                ActorConfig c; c.name = nB; c.introPath = iB; c.trailerPath = tB; c.barPath = bB;
-                c.introEnabled = !c.introPath.empty(); c.trailerEnabled = !c.trailerPath.empty(); c.barEnabled = !c.barPath.empty();
-                c.startKeywords = {"3", "2", "三", "二"}; c.endKeywords = {"掰掰", "再見", "Bye", "謝謝"};
-                if (editingIdx == 999) m_actorMgr.addActor(c); else m_actorMgr.updateActor(editingIdx, c);
-                m_actorMgr.save(); editingIdx = -1;
+            auto& a = actors[editingIdx];
+            ImGui::BeginGroup();
+            ImGui::InputText("Actor Name", (char*)a.name.c_str(), a.name.capacity());
+            ImGui::Separator();
+            ImGui::Text("Assets:");
+            for (int i = 0; i < (int)a.assets.size(); i++) {
+                auto& asset = a.assets[i];
+                ImGui::PushID(i);
+                ImGui::BulletText("%s", asset.name.c_str());
+                ImGui::SameLine(); if (ImGui::Button("Edit")) { /* Show popup for asset */ }
+                ImGui::SameLine(); if (ImGui::Button("X")) { a.assets.erase(a.assets.begin() + i); }
+                ImGui::PopID();
             }
+            if (ImGui::Button("Add New Asset")) { 
+                AssetConfig na; na.name = "New Asset"; a.assets.push_back(na); 
+            }
+            if (ImGui::Button("Save Actor")) m_actorMgr.save();
+            ImGui::EndGroup();
         }
-        ImGui::EndGroup();
         if (ImGui::Button("Close")) m_showActorEditor = false;
         ImGui::End();
     }
@@ -318,4 +285,4 @@ std::string MainWindow::browseForFile(const char* filter) {
 }
 
 void MainWindow::openFileDialog() {} 
-void MainWindow::openSaveDialog() {}
+void MainWindow::openSaveDialog() {} 
