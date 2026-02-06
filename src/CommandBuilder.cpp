@@ -27,11 +27,11 @@ std::string CommandBuilder::build() const {
     std::ostringstream cmd;
     cmd << "\"" << san(m_ffmpegExe) << "\" -y ";
 
-    // Optimization: Deep Hardware Acceleration
+    // Optimization: Stable Hardware Acceleration
     bool isGpu = (m_encoder == "h264_nvenc");
     if (isGpu) {
-        // Global hardware acceleration flags
-        cmd << "-hwaccel cuda -hwaccel_output_format cuda -hwaccel_device 0 ";
+        // Global hardware acceleration (decoding part)
+        cmd << "-hwaccel cuda -hwaccel_device 0 ";
     }
 
     int idxPreview = -1, idxMain = -1;
@@ -39,12 +39,10 @@ std::string CommandBuilder::build() const {
     int cur = 0;
 
     if (!m_previewPath.empty()) { 
-        if (isGpu) cmd << "-c:v h264_cuvid "; // Force GPU decoding
         cmd << "-i \"" << san(m_previewPath) << "\" "; 
         idxPreview = cur++; 
     }
     
-    if (isGpu) cmd << "-c:v h264_cuvid "; // Force GPU decoding
     cmd << "-i \"" << san(m_mainPath) << "\" "; 
     idxMain = cur++;
 
