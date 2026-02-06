@@ -66,7 +66,8 @@ std::string CommandBuilder::build() const {
             if (!a.enabled || a.placement != p || assetIndices[i] == -1) continue;
             std::string v = "v_as" + std::to_string(i), aOut = "a_as" + std::to_string(i);
             
-            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30";
+            // Use user-defined X and Y for padding position. Default to 0 if not set.
+            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:" << a.x << ":" << a.y << ",setsar=1,fps=30";
             if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
             if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
             cmd << "[" << v << "];";
