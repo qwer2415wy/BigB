@@ -66,8 +66,15 @@ std::string CommandBuilder::build() const {
             if (!a.enabled || a.placement != p || assetIndices[i] == -1) continue;
             std::string v = "v_as" + std::to_string(i), aOut = "a_as" + std::to_string(i);
             
-            // Use user-defined X and Y for padding position. Default to 0 if not set.
-            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:" << a.x << ":" << a.y << ",setsar=1,fps=30";
+            // Positioning Fix: Use overlay on a black canvas instead of padding.
+            // This ensures Y-axis shifts work even for 1080p-high assets.
+            std::string scaledV = "sv" + std::to_string(i);
+            std::string bgV = "bgv" + std::to_string(i);
+            
+            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1[" << scaledV << "];";
+            cmd << "color=c=black:s=1920x1080:r=30[" << bgV << "];";
+            cmd << "[" << bgV << "][" << scaledV << "]overlay=x=" << a.x << ":y=" << a.y << ":shortest=1";
+            
             if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
             if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
             cmd << "[" << v << "];";
