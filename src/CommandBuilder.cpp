@@ -82,8 +82,7 @@ std::string CommandBuilder::build() const {
         pads.push_back({v, a});
     }
 
-    addSeqAsset(AssetPlacement::BETWEEN_P_M);
-    addSeqAsset(AssetPlacement::BEFORE_MAIN);
+    addSeqAsset(AssetPlacement::BEFORE_MAIN_FEATURE);
 
     std::string mvv = "mvv", mva = "mva";
     cmd << "[" << idxMain << ":v]trim=start=" << formatTime(m_mainTrim.start) << ":end=" << formatTime(m_mainTrim.end) << ",setpts=PTS-STARTPTS,"

@@ -253,7 +253,7 @@ void MainWindow::Render() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
-    ImGui::Begin("Main Panel", nullptr, ImGuiWindowFlags_NoDecoration);
+    ImGui::Begin("Main Panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::Text("Full-Auto Video Automation Tool (BigB)");
     ImGui::Separator();
     auto& actors = m_actorMgr.getActors();
@@ -325,7 +325,7 @@ void MainWindow::Render() {
                 char abB[128]; strncpy(abB, asset.name.c_str(), 127); if (ImGui::InputText("Name", abB, 128)) asset.name = abB;
                 char apB[256]; strncpy(apB, asset.path.c_str(), 255); if (ImGui::InputText("Path", apB, 256)) asset.path = apB;
                 ImGui::SameLine(); if (ImGui::Button("B")) { std::string p = browseForFile("*.mp4;*.mov;*.png\0"); if(!p.empty()) asset.path = p; }
-                const char* items[] = { "Before Preview", "Between Preview/Main", "Before Main", "After Main", "Always On Top" };
+                const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top" };
                 int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
                 ImGui::DragInt("X", &asset.x); ImGui::DragInt("Y", &asset.y);
                 ImGui::DragFloat("Fade In (s)", &asset.fadeIn, 0.05f, 0.0f, 2.0f, "%.2f");

@@ -5,9 +5,8 @@
 #include <vector>
 
 enum class AssetPlacement {
-    BEFORE_PREVIEW,     // 最一開始
-    BETWEEN_P_M,        // 預告與正片之間
-    BEFORE_MAIN,        // 正片前
+    BEFORE_PREVIEW,     // 預告前
+    BEFORE_MAIN_FEATURE,// 正片前 (如果有預告則是兩者之間)
     AFTER_MAIN,         // 結尾
     ALWAYS_ON_TOP       // 全局疊加 (如 Bar)
 };
