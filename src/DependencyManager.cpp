@@ -99,8 +99,17 @@ bool DependencyManager::hasEncoder(const std::string& encoderName) {
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
-    std::wstring wCmd = L"cmd.exe /c " + ToWide(cmd);
-    if (CreateProcessW(NULL, (LPWSTR)wCmd.c_str(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+    // Use WideChar support for cmd execution
+    std::wstring wCmd;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, NULL, 0);
+    if (wlen > 0) {
+        std::vector<wchar_t> wbuf(wlen);
+        MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wbuf.data(), wlen);
+        wCmd = std::wstring(wbuf.data());
+    }
+    
+    std::wstring fullCmd = L"cmd.exe /c " + wCmd;
+    if (CreateProcessW(NULL, (LPWSTR)fullCmd.c_str(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, 5000); // 5s timeout
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
