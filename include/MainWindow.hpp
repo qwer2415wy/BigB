@@ -33,7 +33,9 @@ private:
     int m_currentActorIdx = 0;
         bool m_showActorEditor = false;
         bool m_focusActorEditor = false;
-        int m_assetEditIdx = -1;
+        bool m_actorMgrSaved = false;
+    float m_saveMsgTimer = 0.0f;
+    int m_assetEditIdx = -1;
      // Added to track asset editing state
 
     // Trimming State

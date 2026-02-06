@@ -272,8 +272,11 @@ void MainWindow::Render() {
     ImGui::Separator();
     ImGui::Text("Step 2: Select Video Sources");
     if (ImGui::Button("Browse Preview...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_previewPathBuf, p.c_str(), 255); }
+    ImGui::SameLine(); if (ImGui::Button("X##preview")) { m_previewPathBuf[0] = '\0'; }
     ImGui::SameLine(); ImGui::TextUnformatted(m_previewPathBuf[0] == '\0' ? "(None)" : m_previewPathBuf);
+
     if (ImGui::Button("Browse Main Feature...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_mainPathBuf, p.c_str(), 255); }
+    ImGui::SameLine(); if (ImGui::Button("X##main")) { m_mainPathBuf[0] = '\0'; }
     ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
 
     ImGui::Separator();
@@ -281,6 +284,9 @@ void MainWindow::Render() {
     else if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
     
     ImGui::EndDisabled();
+
+    // Update timers
+    if (m_saveMsgTimer > 0.0f) m_saveMsgTimer -= ImGui::GetIO().DeltaTime;
 
     ImGui::Text("Logs:");
     ImGui::BeginChild("LogRegion", ImVec2(-1, -1), true, ImGuiWindowFlags_HorizontalScrollbar);
@@ -317,7 +323,10 @@ void MainWindow::Render() {
                 ImGui::PopID();
             }
             if (ImGui::Button("Add New Asset")) { AssetConfig na; na.name = "New"; a.assets.push_back(na); m_assetEditIdx = (int)a.assets.size()-1; }
-            if (ImGui::Button("Save Actor Configuration")) m_actorMgr.save();
+            if (ImGui::Button("Save Actor Configuration")) { m_actorMgr.save(); m_saveMsgTimer = 3.0f; }
+            if (m_saveMsgTimer > 0.0f) {
+                ImGui::TextColored(ImVec4(0, 1, 0, 1), "Configuration Saved!");
+            }
             ImGui::EndGroup();
             if (m_assetEditIdx != -1 && m_assetEditIdx < (int)a.assets.size()) {
                 auto& asset = a.assets[m_assetEditIdx];
@@ -334,7 +343,6 @@ void MainWindow::Render() {
                 ImGui::End();
             }
         }
-        if (ImGui::Button("Close")) m_showActorEditor = false;
         ImGui::End();
     }
     ImGui::End();
