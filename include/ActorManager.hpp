@@ -19,7 +19,9 @@ struct AssetConfig {
     int y = 0;
     float fadeIn = 0.0f;
     float fadeOut = 0.0f;
-    float overlapNext = 0.0f; // 緩出時，下一個片段提前開始的秒數
+    float overlapNext = 0.0f; 
+    int width = 0;  // Real asset width
+    int height = 0; // Real asset height
     bool enabled = true;
     int layer = 0;
     bool randomInsert = false;

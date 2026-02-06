@@ -73,7 +73,7 @@ std::string CommandBuilder::build() const {
             
             cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1[" << scaledV << "];";
             cmd << "color=c=black:s=1920x1080:r=30[" << bgV << "];";
-            cmd << "[" << bgV << "][" << scaledV << "]overlay=x=" << a.x << ":y=" << a.y << ":shortest=1";
+            cmd << "[" << bgV << "][" << scaledV << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2:shortest=1";
             
             if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
             if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
@@ -129,7 +129,7 @@ std::string CommandBuilder::build() const {
             std::string ovsrc = "ovsrc" + std::to_string(topIdx);
             
             cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
-            cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << ":y=" << a.y;
+            cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2";
             if (!isImg) cmd << ":shortest=1";
             cmd << "[" << nextV << "];";
             
