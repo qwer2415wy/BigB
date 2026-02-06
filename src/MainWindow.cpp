@@ -373,34 +373,51 @@ void MainWindow::Render() {
                     std::string p = browseForFile("*.mp4;*.mov;*.png;*.jpg\0"); 
                     if(!p.empty()) {
                         asset.path = p;
-                        asset.width = -1; // Loading indicator
+                        asset.width = -1; // Loading
                         
-                        // 1. Instant check for images using stb_image
-                        int iw, ih, ic;
-                        if (stbi_info(p.c_str(), &iw, &ih, &ic)) {
-                            asset.width = iw; asset.height = ih;
-                        } else {
-                            // 2. Efficient async check for videos using Pipe
-                            std::thread([p, &asset]() {
+                        // 1. Image Check (Windows UTF-8 compatible)
+                        bool imgSuccess = false;
+                        std::wstring wp = ToWide(p);
+                        FILE* f = _wfopen(wp.c_str(), L"rb");
+                        if (f) {
+                            int iw, ih, ic;
+                            if (stbi_info_from_file(f, &iw, &ih, &ic)) {
+                                asset.width = iw; asset.height = ih;
+                                imgSuccess = true;
+                            }
+                            fclose(f);
+                        }
+
+                        if (!imgSuccess) {
+                            // 2. Video Check (Robust ffprobe)
+                            std::thread([p, &asset, this]() {
                                 DependencyManager dm; dm.checkFFmpeg();
-                                std::string cmd = "\"" + dm.getFFprobePath() + "\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=s=x:p=0 \"" + p + "\"";
+                                // Get W, H and Rotation in one go
+                                std::string cmd = "\"" + dm.getFFprobePath() + "\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + p + "\"";
                                 std::wstring wcmd = L"cmd.exe /c " + ToWide(cmd);
-                                int w = 0, h = 0; bool swap = false;
+                                
+                                int w = 0, h = 0, rot = 0;
                                 FILE* pipe = _wpopen(wcmd.c_str(), L"r");
                                 if (pipe) {
-                                    char buffer[128];
-                                    if (fgets(buffer, 128, pipe)) {
-                                        std::stringstream ss(buffer); std::string part; std::vector<std::string> parts;
-                                        while (std::getline(ss, part, 'x')) parts.push_back(part);
-                                        if (parts.size() >= 2) {
-                                            w = std::stoi(parts[0]); h = std::stoi(parts[1]);
-                                            if (parts.size() >= 3) { int rot = std::abs(std::stoi(parts[2])); if (rot == 90 || rot == 270) swap = true; }
-                                        }
+                                    char buf[256];
+                                    if (fgets(buf, 256, pipe)) {
+                                        std::string out(buf);
+                                        std::replace(out.begin(), out.end(), ',', ' ');
+                                        std::stringstream ss(out);
+                                        ss >> w >> h >> rot;
                                     }
                                     _pclose(pipe);
                                 }
-                                if (swap) std::swap(w, h);
-                                if (w > 0) { asset.width = w; asset.height = h; } else { asset.width = 0; }
+
+                                if (std::abs(rot) == 90 || std::abs(rot) == 270) std::swap(w, h);
+                                
+                                if (w > 0) { 
+                                    asset.width = w; asset.height = h; 
+                                    log("Media detected: " + std::to_string(w) + "x" + std::to_string(h));
+                                } else { 
+                                    asset.width = 0; 
+                                    log("Failed to detect media dimensions for: " + p);
+                                }
                             }).detach();
                         }
                     }
