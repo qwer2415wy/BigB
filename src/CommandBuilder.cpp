@@ -27,12 +27,23 @@ std::string CommandBuilder::build() const {
     std::ostringstream cmd;
     cmd << "\"" << san(m_ffmpegExe) << "\" -y ";
 
+    // Optimization: Add hardware acceleration before inputs
+    bool isGpu = (m_encoder == "h264_nvenc");
+    std::string hw = isGpu ? "-hwaccel cuda -hwaccel_output_format cuda " : "";
+
     int idxPreview = -1, idxMain = -1;
     std::vector<int> assetIndices;
     int cur = 0;
 
-    if (!m_previewPath.empty()) { cmd << "-i \"" << san(m_previewPath) << "\" "; idxPreview = cur++; }
-    cmd << "-i \"" << san(m_mainPath) << "\" "; idxMain = cur++;
+    if (!m_previewPath.empty()) { 
+        if (isGpu) cmd << "-hwaccel cuda "; // Speed up preview decoding
+        cmd << "-i \"" << san(m_previewPath) << "\" "; 
+        idxPreview = cur++; 
+    }
+    
+    if (isGpu) cmd << "-hwaccel cuda "; // Speed up main decoding
+    cmd << "-i \"" << san(m_mainPath) << "\" "; 
+    idxMain = cur++;
 
     for (const auto& a : m_assets) {
         if (a.enabled && !a.path.empty()) {
@@ -110,7 +121,16 @@ std::string CommandBuilder::build() const {
     }
 
     cmd << "[conA]loudnorm=I=-16[afin]\" ";
-    cmd << "-map \"[" << finV << "]\" -map \"[afin]\" -c:v " << m_encoder << " -b:v 8M -pix_fmt yuv420p \"" << san(m_outputPath) << "\"";
+    cmd << "-map \"[" << finV << "]\" -map \"[afin]\" ";
+    
+    if (isGpu) {
+        // NVENC Specific Performance Flags
+        cmd << "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -b:v 8M -maxrate:v 12M -bufsize:v 12M ";
+    } else {
+        cmd << "-c:v libx264 -preset veryfast -b:v 8M ";
+    }
+    
+    cmd << "-pix_fmt yuv420p \"" << san(m_outputPath) << "\"";
 
     return cmd.str();
 }

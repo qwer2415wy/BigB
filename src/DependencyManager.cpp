@@ -90,10 +90,21 @@ bool DependencyManager::hasEncoder(const std::string& encoderName) {
     GetTempPathA(MAX_PATH, tempPath);
     std::string logFile = std::string(tempPath) + "bigb_enc_check.txt";
     
+    // Use the same path-safe execution as other commands
     std::string cmd = "\"" + getFFmpegPath() + "\" -encoders > \"" + logFile + "\" 2>&1";
     
-    // Simple system call for checking
-    std::system(cmd.c_str());
+    // Run it silently
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    ZeroMemory(&pi, sizeof(pi));
+    std::wstring wCmd = L"cmd.exe /c " + ToWide(cmd);
+    if (CreateProcessW(NULL, (LPWSTR)wCmd.c_str(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000); // 5s timeout
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
     
     std::ifstream ifs(logFile);
     if (!ifs.is_open()) return false;
@@ -101,6 +112,7 @@ bool DependencyManager::hasEncoder(const std::string& encoderName) {
     std::string line;
     bool found = false;
     while (std::getline(ifs, line)) {
+        // Look for the specific encoder string
         if (line.find(encoderName) != std::string::npos) {
             found = true;
             break;

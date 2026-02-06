@@ -117,7 +117,7 @@ void MainWindow::runProcessingPipeline() {
         depMgr.checkWhisper();
         depMgr.checkWhisperModel("base");
         
-        bool useGpu = depMgr.hasEncoder("nvenc");
+        bool useGpu = depMgr.hasEncoder("h264_nvenc");
         if (useGpu) log("Hardware acceleration (NVENC) detected and enabled!");
         else log("Using software encoder (libx264).");
 
