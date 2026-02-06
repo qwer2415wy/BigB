@@ -14,7 +14,7 @@ enum class AssetPlacement {
 struct AssetConfig {
     std::string name;
     std::string path;
-    AssetPlacement placement = AssetPlacement::BETWEEN_P_M;
+    AssetPlacement placement = AssetPlacement::BEFORE_MAIN_FEATURE;
     int x = 0;
     int y = 0;
     float fadeIn = 0.0f;
