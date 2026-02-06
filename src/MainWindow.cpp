@@ -350,16 +350,56 @@ void MainWindow::Render() {
             ImGui::EndGroup();
             if (m_assetEditIdx != -1 && m_assetEditIdx < (int)a.assets.size()) {
                 auto& asset = a.assets[m_assetEditIdx];
+                ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Appearing);
                 ImGui::Begin("Edit Asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+                
                 char abB[128]; strncpy(abB, asset.name.c_str(), 127); if (ImGui::InputText("Name", abB, 128)) asset.name = abB;
                 char apB[256]; strncpy(apB, asset.path.c_str(), 255); if (ImGui::InputText("Path", apB, 256)) asset.path = apB;
                 ImGui::SameLine(); if (ImGui::Button("B")) { std::string p = browseForFile("*.mp4;*.mov;*.png\0"); if(!p.empty()) asset.path = p; }
+                
                 const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top" };
                 int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
-                ImGui::DragInt("X", &asset.x); ImGui::DragInt("Y", &asset.y);
+                
+                ImGui::Separator();
+                ImGui::Text("Positioning (1920x1080):");
+                ImGui::DragInt("X", &asset.x, 1.0f, 0, 1920);
+                ImGui::DragInt("Y", &asset.y, 1.0f, 0, 1080);
+                if (ImGui::Button("Center Horizontally")) asset.x = (1920 - 400) / 2; // Rough estimate center
+                ImGui::SameLine(); if (ImGui::Button("Center Vertically")) asset.y = (1080 - 300) / 2;
+
+                // --- Visual Positioner (Mini Canvas) ---
+                ImGui::Spacing();
+                ImGui::Text("Visual Guide (Drag to move):");
+                ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
+                float scale = 0.2f; // 1/5 scale
+                ImVec2 canvas_size = ImVec2(1920 * scale, 1080 * scale);
+                
+                ImDrawList* draw_list = ImGui::GetWindowDrawList();
+                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(30, 30, 30, 255));
+                draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 255, 100));
+                
+                // Draw asset representation
+                ImVec2 asset_p1 = ImVec2(canvas_pos.x + asset.x * scale, canvas_pos.y + asset.y * scale);
+                ImVec2 asset_p2 = ImVec2(asset_p1.x + 40, asset_p1.y + 30); // Miniature asset box
+                draw_list->AddRectFilled(asset_p1, asset_p2, IM_COL32(0, 255, 255, 150));
+                draw_list->AddText(ImVec2(asset_p1.x + 2, asset_p1.y + 2), IM_COL32_WHITE, "Asset");
+
+                // Interaction logic
+                ImGui::InvisibleButton("##canvas", canvas_size);
+                if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
+                    ImVec2 mouse_pos = ImGui::GetIO().MousePos;
+                    asset.x = (int)((mouse_pos.x - canvas_pos.x) / scale);
+                    asset.y = (int)((mouse_pos.y - canvas_pos.y) / scale);
+                    // Clamp
+                    if (asset.x < 0) asset.x = 0; if (asset.x > 1920) asset.x = 1920;
+                    if (asset.y < 0) asset.y = 0; if (asset.y > 1080) asset.y = 1080;
+                }
+                // --- End Visual Positioner ---
+
+                ImGui::Separator();
                 ImGui::DragFloat("Fade In (s)", &asset.fadeIn, 0.05f, 0.0f, 2.0f, "%.2f");
                 ImGui::DragFloat("Fade Out (s)", &asset.fadeOut, 0.05f, 0.0f, 2.0f, "%.2f");
-                if (ImGui::Button("OK")) m_assetEditIdx = -1;
+                if (ImGui::Button("OK", ImVec2(80, 30))) m_assetEditIdx = -1;
                 ImGui::End();
             }
         }
@@ -369,12 +409,19 @@ void MainWindow::Render() {
 }
 
 std::string MainWindow::browseForFile(const char* filter) {
+    if (m_dialogActive) return "";
+    m_dialogActive = true;
+    
     OPENFILENAMEA ofn; char szFile[260] = { 0 };
     ZeroMemory(&ofn, sizeof(ofn)); ofn.lStructSize = sizeof(ofn);
     ofn.lpstrFile = szFile; ofn.nMaxFile = sizeof(szFile);
     ofn.lpstrFilter = filter; ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
-    if (GetOpenFileNameA(&ofn) == TRUE) return ToUtf8(szFile);
-    return "";
+    
+    std::string result = "";
+    if (GetOpenFileNameA(&ofn) == TRUE) result = ToUtf8(szFile);
+    
+    m_dialogActive = false;
+    return result;
 }
 
 void MainWindow::openFileDialog() {} 
