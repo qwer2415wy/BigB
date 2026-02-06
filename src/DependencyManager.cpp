@@ -86,50 +86,36 @@ bool DependencyManager::checkWhisperModel(const std::string& modelName) {
 }
 
 bool DependencyManager::hasEncoder(const std::string& encoderName) {
-    char tempPath[MAX_PATH];
-    GetTempPathA(MAX_PATH, tempPath);
-    std::string logFile = std::string(tempPath) + "bigb_enc_check.txt";
+    // Real-world test: Try to encode a tiny blank video with the target encoder
+    // This verifies both FFmpeg support and Driver/Hardware compatibility.
+    std::string testCmd = "\"" + getFFmpegPath() + "\" -f lavfi -i nullsrc -c:v " + encoderName + " -t 0.01 -f null -";
     
-    // Use the same path-safe execution as other commands
-    std::string cmd = "\"" + getFFmpegPath() + "\" -encoders > \"" + logFile + "\" 2>&1";
-    
-    // Run it silently
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
+    si.dwFlags |= STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
     ZeroMemory(&pi, sizeof(pi));
-    // Use WideChar support for cmd execution
+    
     std::wstring wCmd;
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, NULL, 0);
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, testCmd.c_str(), -1, NULL, 0);
     if (wlen > 0) {
         std::vector<wchar_t> wbuf(wlen);
-        MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wbuf.data(), wlen);
+        MultiByteToWideChar(CP_UTF8, 0, testCmd.c_str(), -1, wbuf.data(), wlen);
         wCmd = std::wstring(wbuf.data());
     }
     
-    std::wstring fullCmd = L"cmd.exe /c " + wCmd;
+    std::wstring fullCmd = L"cmd.exe /c \"" + wCmd + L"\"";
     if (CreateProcessW(NULL, (LPWSTR)fullCmd.c_str(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 5000); // 5s timeout
+        WaitForSingleObject(pi.hProcess, 3000); // 3s timeout
+        DWORD exitCode = 0;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
+        return (exitCode == 0); // If exit code is 0, the GPU encoder is working!
     }
-    
-    std::ifstream ifs(logFile);
-    if (!ifs.is_open()) return false;
-    
-    std::string line;
-    bool found = false;
-    while (std::getline(ifs, line)) {
-        // Look for the specific encoder string
-        if (line.find(encoderName) != std::string::npos) {
-            found = true;
-            break;
-        }
-    }
-    ifs.close();
-    fs::remove(logFile);
-    return found;
+    return false;
 }
 
 bool DependencyManager::isCommandAvailable(const std::string& cmd) {

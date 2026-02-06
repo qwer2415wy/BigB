@@ -27,21 +27,24 @@ std::string CommandBuilder::build() const {
     std::ostringstream cmd;
     cmd << "\"" << san(m_ffmpegExe) << "\" -y ";
 
-    // Optimization: Add hardware acceleration before inputs
+    // Optimization: Deep Hardware Acceleration
     bool isGpu = (m_encoder == "h264_nvenc");
-    std::string hw = isGpu ? "-hwaccel cuda -hwaccel_output_format cuda " : "";
+    if (isGpu) {
+        // Global hardware acceleration flags
+        cmd << "-hwaccel cuda -hwaccel_output_format cuda -hwaccel_device 0 ";
+    }
 
     int idxPreview = -1, idxMain = -1;
     std::vector<int> assetIndices;
     int cur = 0;
 
     if (!m_previewPath.empty()) { 
-        if (isGpu) cmd << "-hwaccel cuda "; // Speed up preview decoding
+        if (isGpu) cmd << "-c:v h264_cuvid "; // Force GPU decoding
         cmd << "-i \"" << san(m_previewPath) << "\" "; 
         idxPreview = cur++; 
     }
     
-    if (isGpu) cmd << "-hwaccel cuda "; // Speed up main decoding
+    if (isGpu) cmd << "-c:v h264_cuvid "; // Force GPU decoding
     cmd << "-i \"" << san(m_mainPath) << "\" "; 
     idxMain = cur++;
 
@@ -124,8 +127,8 @@ std::string CommandBuilder::build() const {
     cmd << "-map \"[" << finV << "]\" -map \"[afin]\" ";
     
     if (isGpu) {
-        // NVENC Specific Performance Flags
-        cmd << "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -b:v 8M -maxrate:v 12M -bufsize:v 12M ";
+        // High performance NVENC flags: zero-latency, high speed preset
+        cmd << "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -b:v 8M -maxrate:v 12M -bufsize:v 12M -spatial-aq 1 ";
     } else {
         cmd << "-c:v libx264 -preset veryfast -b:v 8M ";
     }
