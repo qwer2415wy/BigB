@@ -115,8 +115,16 @@ std::string CommandBuilder::build() const {
         const auto& a = m_assets[i];
         if (a.enabled && a.placement == AssetPlacement::ALWAYS_ON_TOP && assetIndices[i] != -1) {
             std::string nextV = "topv" + std::to_string(topIdx);
-            cmd << "[" << assetIndices[i] << ":v]scale=-1:-1,setsar=1[ovsrc" << topIdx << "];";
-            cmd << "[" << finV << "][ovsrc" << topIdx << "]overlay=x=" << a.x << ":y=" << a.y << ":shortest=1[" << nextV << "];";
+            // Prepare overlay source: ensure it has correct SAR and scale if needed, but here we just pass it through
+            // We use 'shortest=1' only if it's a video. For images, we want it to stay.
+            bool isImg = (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos);
+            std::string ovsrc = "ovsrc" + std::to_string(topIdx);
+            
+            cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
+            cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << ":y=" << a.y;
+            if (!isImg) cmd << ":shortest=1";
+            cmd << "[" << nextV << "];";
+            
             finV = nextV; topIdx++;
         }
     }
