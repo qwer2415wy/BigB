@@ -361,22 +361,32 @@ void MainWindow::Render() {
                     std::string p = browseForFile("*.mp4;*.mov;*.png;*.jpg\0"); 
                     if(!p.empty()) {
                         asset.path = p;
-                        // Auto-fetch dimensions
-                        DependencyManager dm; dm.checkFFmpeg();
-                        char tempP[MAX_PATH]; GetTempPathA(MAX_PATH, tempP);
-                        std::string logP = std::string(tempP) + "dim.txt";
-                        std::string cmd = "\"" + dm.getFFprobePath() + "\" -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 \"" + p + "\" > \"" + logP + "\"";
-                        if (runSystemCommand(cmd) == 0) {
+                        asset.width = -1; // Mark as loading
+                        // Run ffprobe in a background thread to prevent UI freeze
+                        std::thread([p, &asset, this]() {
+                            DependencyManager dm; dm.checkFFmpeg();
+                            char tempP[MAX_PATH]; GetTempPathA(MAX_PATH, tempP);
+                            std::string logP = std::string(tempP) + "dim_async.txt";
+                            std::string cmd = "\"" + dm.getFFprobePath() + "\" -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 \"" + p + "\" > \"" + logP + "\"";
+                            
+                            // Note: We use a simplified system call here for the thread
+                            std::system(cmd.c_str());
+                            
                             std::ifstream ifs(logP); std::string line;
+                            int w = 0, h = 0;
                             if (std::getline(ifs, line)) {
                                 size_t xPos = line.find('x');
                                 if (xPos != std::string::npos) {
-                                    asset.width = std::stoi(line.substr(0, xPos));
-                                    asset.height = std::stoi(line.substr(xPos + 1));
+                                    w = std::stoi(line.substr(0, xPos));
+                                    h = std::stoi(line.substr(xPos + 1));
                                 }
                             }
                             ifs.close(); fs::remove(logP);
-                        }
+                            
+                            // Safe update
+                            if (w > 0) { asset.width = w; asset.height = h; }
+                            else { asset.width = 0; } // Failed
+                        }).detach();
                     }
                 }
                 
@@ -384,55 +394,59 @@ void MainWindow::Render() {
                 int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
                 
                 ImGui::Separator();
-                ImGui::Text("Center Point (1920x1080):");
+                ImGui::Text("Center Point (Anchor):");
                 ImGui::PushItemWidth(120);
-                if (ImGui::DragInt("X Center", &asset.x, 1.0f, 0, 1920)) { if(asset.x < 0) asset.x = 0; if(asset.x > 1920) asset.x = 1920; }
+                ImGui::DragInt("X Center", &asset.x, 1.0f, 0, 1920);
                 ImGui::SameLine();
-                if (ImGui::DragInt("Y Center", &asset.y, 1.0f, 0, 1080)) { if(asset.y < 0) asset.y = 0; if(asset.y > 1080) asset.y = 1080; }
+                ImGui::DragInt("Y Center", &asset.y, 1.0f, 0, 1080);
                 ImGui::PopItemWidth();
 
                 if (ImGui::Button("Center H")) asset.x = 1920 / 2; 
                 ImGui::SameLine(); if (ImGui::Button("Center V")) asset.y = 1080 / 2;
-                ImGui::SameLine(); if (ImGui::Button("Reset (0,0)")) { asset.x = 0; asset.y = 0; }
+                ImGui::SameLine(); if (ImGui::Button("Reset")) { asset.x = 0; asset.y = 0; }
 
-                if (asset.width > 0) ImGui::Text("Detected Size: %d x %d", asset.width, asset.height);
-                else ImGui::TextColored(ImVec4(1,1,0,1), "Size not detected (Using default box)");
-
-                // --- Enhanced Visual Positioner (Mini Canvas) ---
+                // --- Improved Visual Positioner ---
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.7f, 0.7f, 1.0f, 1.0f), "Visual Guide (Drag CENTER to Position):");
+                if (asset.width == -1) ImGui::TextColored(ImVec4(1, 1, 0, 1), "Detecting dimensions... (App won't freeze)");
+                else if (asset.width > 0) ImGui::Text("Asset Size: %d x %d", asset.width, asset.height);
                 
                 ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
                 float v_scale = 0.25f; // 1/4 scale
                 ImVec2 canvas_size = ImVec2(1920 * v_scale, 1080 * v_scale);
                 
                 ImDrawList* draw_list = ImGui::GetWindowDrawList();
-                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(20, 20, 20, 255));
+                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(15, 15, 15, 255));
                 draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(100, 100, 100, 255), 0, 0, 2.0f);
                 
-                // Calculate asset center in canvas coordinates
-                ImVec2 asset_center = ImVec2(canvas_pos.x + asset.x * v_scale, canvas_pos.y + asset.y * v_scale);
+                // Calculate "Effective Size" based on placement (matching FFmpeg logic)
+                float effW = (asset.width > 0) ? (float)asset.width : 400.0f;
+                float effH = (asset.height > 0) ? (float)asset.height : 300.0f;
                 
-                // Draw Auxiliary Lines
-                draw_list->AddLine(ImVec2(canvas_pos.x, asset_center.y), ImVec2(canvas_pos.x + canvas_size.x, asset_center.y), IM_COL32(255, 255, 0, 60), 1.0f);
-                draw_list->AddLine(ImVec2(asset_center.x, canvas_pos.y), ImVec2(asset_center.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 0, 60), 1.0f);
+                if (asset.placement != AssetPlacement::ALWAYS_ON_TOP) {
+                    // Sequential assets are scaled to fit 1920x1080
+                    float ratio = std::min(1920.0f / effW, 1080.0f / effH);
+                    effW *= ratio; effH *= ratio;
+                }
 
-                // Determine Asset Box Size
-                float aW = (asset.width > 0) ? (float)asset.width : 400.0f;
-                float aH = (asset.height > 0) ? (float)asset.height : 300.0f;
-                ImVec2 scaled_asset_size = ImVec2(aW * v_scale, aH * v_scale);
+                ImVec2 scaled_asset_size = ImVec2(effW * v_scale, effH * v_scale);
+                ImVec2 asset_center_on_canvas = ImVec2(canvas_pos.x + asset.x * v_scale, canvas_pos.y + asset.y * v_scale);
                 
-                // Box coordinates (Top-Left based on Center)
-                ImVec2 box_p1 = ImVec2(asset_center.x - scaled_asset_size.x/2, asset_center.y - scaled_asset_size.y/2);
+                // Draw Guidelines
+                draw_list->AddLine(ImVec2(canvas_pos.x, asset_center_on_canvas.y), ImVec2(canvas_pos.x + canvas_size.x, asset_center_on_canvas.y), IM_COL32(255, 255, 0, 40));
+                draw_list->AddLine(ImVec2(asset_center_on_canvas.x, canvas_pos.y), ImVec2(asset_center_on_canvas.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 0, 40));
+
+                // Draw Asset Box (Centered on anchor)
+                ImVec2 box_p1 = ImVec2(asset_center_on_canvas.x - scaled_asset_size.x/2, asset_center_on_canvas.y - scaled_asset_size.y/2);
                 ImVec2 box_p2 = ImVec2(box_p1.x + scaled_asset_size.x, box_p1.y + scaled_asset_size.y);
                 
-                draw_list->AddRectFilled(box_p1, box_p2, IM_COL32(0, 255, 255, 80));
+                draw_list->PushClipRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), true);
+                draw_list->AddRectFilled(box_p1, box_p2, IM_COL32(0, 255, 255, 60));
                 draw_list->AddRect(box_p1, box_p2, IM_COL32(0, 255, 255, 200), 0, 0, 1.5f);
+                draw_list->PopClipRect();
                 
-                // Draw Center Crosshair
-                float ch_size = 6.0f;
-                draw_list->AddLine(ImVec2(asset_center.x - ch_size, asset_center.y), ImVec2(asset_center.x + ch_size, asset_center.y), IM_COL32(255, 0, 0, 255), 2.0f);
-                draw_list->AddLine(ImVec2(asset_center.x, asset_center.y - ch_size), ImVec2(asset_center.x, asset_center.y + ch_size), IM_COL32(255, 0, 0, 255), 2.0f);
+                // Center Crosshair
+                draw_list->AddLine(ImVec2(asset_center_on_canvas.x - 8, asset_center_on_canvas.y), ImVec2(asset_center_on_canvas.x + 8, asset_center_on_canvas.y), IM_COL32(255, 0, 0, 255), 2.0f);
+                draw_list->AddLine(ImVec2(asset_center_on_canvas.x, asset_center_on_canvas.y - 8), ImVec2(asset_center_on_canvas.x, asset_center_on_canvas.y + 8), IM_COL32(255, 0, 0, 255), 2.0f);
 
                 // Interaction
                 ImGui::InvisibleButton("##canvas", canvas_size);
