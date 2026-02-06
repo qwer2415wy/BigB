@@ -31,8 +31,10 @@ private:
     // Actor State
     ActorManager m_actorMgr;
     int m_currentActorIdx = 0;
-    bool m_showActorEditor = false;
-    int m_assetEditIdx = -1; // Added to track asset editing state
+        bool m_showActorEditor = false;
+        bool m_focusActorEditor = false;
+        int m_assetEditIdx = -1;
+     // Added to track asset editing state
 
     // Trimming State
     double m_videoDuration = 0.0;

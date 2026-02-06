@@ -257,6 +257,9 @@ void MainWindow::Render() {
     ImGui::Text("Full-Auto Video Automation Tool (BigB)");
     ImGui::Separator();
     auto& actors = m_actorMgr.getActors();
+    
+    ImGui::BeginDisabled(m_isProcessing);
+    
     ImGui::Text("Step 1: Select Actor Profile");
     if (!actors.empty()) {
         if (ImGui::BeginCombo("##ActorCombo", actors[m_currentActorIdx].name.c_str())) {
@@ -264,22 +267,31 @@ void MainWindow::Render() {
             ImGui::EndCombo();
         }
     }
-    ImGui::SameLine(); if (ImGui::Button("Manage Actors...")) m_showActorEditor = true;
+    ImGui::SameLine(); if (ImGui::Button("Manage Actors...")) { m_showActorEditor = true; m_focusActorEditor = true; }
+
     ImGui::Separator();
     ImGui::Text("Step 2: Select Video Sources");
     if (ImGui::Button("Browse Preview...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_previewPathBuf, p.c_str(), 255); }
     ImGui::SameLine(); ImGui::TextUnformatted(m_previewPathBuf[0] == '\0' ? "(None)" : m_previewPathBuf);
     if (ImGui::Button("Browse Main Feature...")) { std::string p = browseForFile("*.mp4;*.mov\0"); if (!p.empty()) strncpy(m_mainPathBuf, p.c_str(), 255); }
     ImGui::SameLine(); ImGui::TextUnformatted(m_mainPathBuf[0] == '\0' ? "(None)" : m_mainPathBuf);
+
     ImGui::Separator();
     if (m_isProcessing) { ImGui::ProgressBar(m_progress, ImVec2(-1, 0)); ImGui::TextColored(ImVec4(1, 1, 0, 1), "Processing..."); }
     else if (ImGui::Button("START FULL AUTO RENDER", ImVec2(200, 40))) startProcessing();
+    
+    ImGui::EndDisabled();
+
     ImGui::Text("Logs:");
     ImGui::BeginChild("LogRegion", ImVec2(-1, -1), true, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::TextUnformatted(m_logBuffer.c_str());
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
     ImGui::EndChild();
     if (m_showActorEditor) {
+        if (m_focusActorEditor) {
+            ImGui::SetNextWindowFocus();
+            m_focusActorEditor = false;
+        }
         ImGui::Begin("Actor Asset Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
         static int editingIdx = -1;
         if (ImGui::BeginChild("ActorList", ImVec2(150, 300), true)) {
