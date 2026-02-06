@@ -48,8 +48,8 @@ bool DependencyManager::checkFFmpeg() {
     fs::path localFFprobe = appDir / m_localToolsDir / "ffprobe.exe";
 
     if (fs::exists(localFFmpeg) && fs::exists(localFFprobe)) {
-        m_ffmpegPath = localFFmpeg.string();
-        m_ffprobePath = localFFprobe.string();
+        m_ffmpegPath = (const char*)localFFmpeg.u8string().c_str();
+        m_ffprobePath = (const char*)localFFprobe.u8string().c_str();
         return true;
     }
 
@@ -67,7 +67,7 @@ bool DependencyManager::checkWhisper() {
     fs::path localWhisper = appDir / m_localToolsDir / "whisper.exe";
 
     if (fs::exists(localWhisper)) {
-        m_whisperPath = localWhisper.string();
+        m_whisperPath = (const char*)localWhisper.u8string().c_str();
         return true;
     } else if (isCommandAvailable("whisper.exe --help")) {
         m_whisperPath = "whisper.exe";
@@ -79,7 +79,7 @@ bool DependencyManager::checkWhisper() {
 bool DependencyManager::checkWhisperModel(const std::string& modelName) {
     fs::path modelPath = fs::path(getAppDir()) / m_modelDir / ("ggml-" + modelName + ".bin");
     if (fs::exists(modelPath)) {
-        m_whisperModelPath = modelPath.string();
+        m_whisperModelPath = (const char*)modelPath.u8string().c_str();
         return true;
     }
     return false;

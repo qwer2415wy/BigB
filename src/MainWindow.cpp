@@ -389,95 +389,209 @@ void MainWindow::Render() {
                             fclose(f);
                         }
 
-                        if (!imgSuccess) {
-                            // 2. Video Check (Robust ffprobe)
-                            std::thread([p, &asset, this]() {
-                                DependencyManager dm; dm.checkFFmpeg();
-                                // Get W, H and Rotation in one go
-                                std::string cmd = "\"" + dm.getFFprobePath() + "\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + p + "\"";
-                                std::wstring wcmd = L"cmd.exe /c " + ToWide(cmd);
-                                
-                                int w = 0, h = 0, rot = 0;
-                                FILE* pipe = _wpopen(wcmd.c_str(), L"r");
-                                if (pipe) {
-                                    char buf[256];
-                                    if (fgets(buf, 256, pipe)) {
-                                        std::string out(buf);
-                                        std::replace(out.begin(), out.end(), ',', ' ');
-                                        std::stringstream ss(out);
-                                        ss >> w >> h >> rot;
-                                    }
-                                    _pclose(pipe);
-                                }
+                                                if (!imgSuccess) {
 
-                                if (std::abs(rot) == 90 || std::abs(rot) == 270) std::swap(w, h);
-                                
-                                if (w > 0) { 
-                                    asset.width = w; asset.height = h; 
-                                    log("Media detected: " + std::to_string(w) + "x" + std::to_string(h));
-                                } else { 
-                                    asset.width = 0; 
-                                    log("Failed to detect media dimensions for: " + p);
-                                }
-                            }).detach();
-                        }
-                    }
-                }
-                
-                const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top" };
-                int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
-                
-                ImGui::Separator();
-                if (asset.width == -1) {
-                    ImGui::TextColored(ImVec4(1, 1, 0, 1), "Probing Media Dimensions...");
-                } else if (asset.width > 0) {
-                    ImGui::TextColored(ImVec4(0, 1, 0, 1), "Detected Resolution: %d x %d %s", 
-                        asset.width, asset.height, (asset.width > asset.height) ? "(Landscape)" : "(Portrait)");
-                } else {
-                    ImGui::TextColored(ImVec4(1, 0, 0, 1), "Dimension Detection Failed.");
-                }
+                                                    // 2. Video Check (Robust ffprobe)
 
-                ImGui::Text("Anchor Point (Asset Center):");
-                ImGui::PushItemWidth(120);
-                ImGui::DragInt("X Pos", &asset.x, 1.0f, 0, 1920);
-                ImGui::SameLine();
-                ImGui::DragInt("Y Pos", &asset.y, 1.0f, 0, 1080);
-                ImGui::PopItemWidth();
+                                                    std::thread([p, &asset, this]() {
 
-                if (ImGui::Button("Center H")) asset.x = 960; 
-                ImGui::SameLine(); if (ImGui::Button("Center V")) asset.y = 540;
-                ImGui::SameLine(); if (ImGui::Button("Reset")) { asset.x = 0; asset.y = 0; }
+                                                        DependencyManager dm; dm.checkFFmpeg();
 
-                ImGui::Spacing();
-                
-                ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
-                float v_scale = 0.25f; // 1/4 scale
-                ImVec2 canvas_size = ImVec2(1920 * v_scale, 1080 * v_scale);
-                ImDrawList* draw_list = ImGui::GetWindowDrawList();
-                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(10, 10, 10, 255));
-                draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(150, 150, 150, 255));
-                
-                float effW = (asset.width > 0) ? (float)asset.width : 1920.0f;
-                float effH = (asset.height > 0) ? (float)asset.height : 1080.0f;
-                if (asset.placement != AssetPlacement::ALWAYS_ON_TOP) {
-                    float s = std::min(1920.0f / effW, 1080.0f / effH);
-                    effW *= s; effH *= s;
-                }
-                ImVec2 box_size_on_canvas = ImVec2(effW * v_scale, effH * v_scale);
-                ImVec2 anchor_on_canvas = ImVec2(canvas_pos.x + asset.x * v_scale, canvas_pos.y + asset.y * v_scale);
-                
-                draw_list->AddLine(ImVec2(canvas_pos.x, anchor_on_canvas.y), ImVec2(canvas_pos.x + canvas_size.x, anchor_on_canvas.y), IM_COL32(255, 255, 0, 30));
-                draw_list->AddLine(ImVec2(anchor_on_canvas.x, canvas_pos.y), ImVec2(anchor_on_canvas.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 0, 30));
+                                                        // Query W, H, and rotation. 
 
-                ImVec2 p1 = ImVec2(anchor_on_canvas.x - box_size_on_canvas.x/2, anchor_on_canvas.y - box_size_on_canvas.y/2);
-                ImVec2 p2 = ImVec2(p1.x + box_size_on_canvas.x, p1.y + box_size_on_canvas.y);
-                
-                draw_list->PushClipRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), true);
-                draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 255, 50));
-                draw_list->AddRect(p1, p2, IM_COL32(0, 255, 255, 180), 0, 0, 2.0f);
-                draw_list->AddLine(ImVec2(anchor_on_canvas.x - 10, anchor_on_canvas.y), ImVec2(anchor_on_canvas.x + 10, anchor_on_canvas.y), IM_COL32(255, 0, 0, 255), 2.0f);
-                draw_list->AddLine(ImVec2(anchor_on_canvas.x, anchor_on_canvas.y - 10), ImVec2(anchor_on_canvas.x, anchor_on_canvas.y + 10), IM_COL32(255, 0, 0, 255), 2.0f);
-                draw_list->PopClipRect();
+                                                        // Format command string carefully for Windows cmd.exe /c
+
+                                                        std::string ffprobe = dm.getFFprobePath();
+
+                                                        std::string cmd = "\"" + ffprobe + "\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + p + "\"";
+
+                                                        
+
+                                                        // Windows Trick: wrap the entire command in an extra set of quotes
+
+                                                        std::wstring wcmd = L"cmd.exe /c \"\"" + ToWide(ffprobe) + L"\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + ToWide(p) + L"\"\"";
+
+                                                        
+
+                                                        int w = 0, h = 0, rot = 0;
+
+                                                        FILE* pipe = _wpopen(wcmd.c_str(), L"r");
+
+                                                        if (pipe) {
+
+                                                            char buf[256];
+
+                                                            if (fgets(buf, 256, pipe)) {
+
+                                                                std::string out(buf);
+
+                                                                std::replace(out.begin(), out.end(), ',', ' ');
+
+                                                                std::stringstream ss(out);
+
+                                                                ss >> w >> h >> rot;
+
+                                                            }
+
+                                                            _pclose(pipe);
+
+                                                        }
+
+                        
+
+                                                        if (std::abs(rot) == 90 || std::abs(rot) == 270) std::swap(w, h);
+
+                                                        
+
+                                                        if (w > 0) { 
+
+                                                            asset.width = w; asset.height = h; 
+
+                                                        } else { 
+
+                                                            asset.width = 0; // Failure flag
+
+                                                            log("Failed to detect dimensions for: " + p);
+
+                                                        }
+
+                                                    }).detach();
+
+                                                }
+
+                                            }
+
+                                        }
+
+                                        
+
+                                        const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top" };
+
+                                        int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
+
+                                        
+
+                                        ImGui::Separator();
+
+                                        if (asset.width == -1) {
+
+                                            ImGui::TextColored(ImVec4(1, 1, 0, 1), "Probing Media Dimensions...");
+
+                                        } else if (asset.width > 0) {
+
+                                            ImGui::TextColored(ImVec4(0, 1, 0, 1), "Detected Resolution: %d x %d %s", 
+
+                                                asset.width, asset.height, (asset.width > asset.height) ? "(Landscape)" : "(Portrait)");
+
+                                        } else {
+
+                                            ImGui::TextColored(ImVec4(1, 0, 0, 1), "Dimension Detection Failed.");
+
+                                        }
+
+                        
+
+                                        ImGui::Text("Anchor Point (Asset Center):");
+
+                                        ImGui::PushItemWidth(120);
+
+                                        ImGui::DragInt("X Pos", &asset.x, 1.0f, 0, 1920);
+
+                                        ImGui::SameLine();
+
+                                        ImGui::DragInt("Y Pos", &asset.y, 1.0f, 0, 1080);
+
+                                        ImGui::PopItemWidth();
+
+                        
+
+                                        if (ImGui::Button("Center H")) asset.x = 960; 
+
+                                        ImGui::SameLine(); if (ImGui::Button("Center V")) asset.y = 540;
+
+                                        ImGui::SameLine(); if (ImGui::Button("Reset")) { asset.x = 0; asset.y = 0; }
+
+                        
+
+                                        ImGui::Spacing();
+
+                                        
+
+                                        ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
+
+                                        float v_scale = 0.25f; // 1/4 scale
+
+                                        ImVec2 canvas_size = ImVec2(1920 * v_scale, 1080 * v_scale);
+
+                                        
+
+                                        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+
+                                        draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(10, 10, 10, 255));
+
+                                        draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(150, 150, 150, 255));
+
+                                        
+
+                                        // --- PREVIEW BOX LOGIC ---
+
+                                        float effW = (asset.width > 0) ? (float)asset.width : 1920.0f;
+
+                                        float effH = (asset.height > 0) ? (float)asset.height : 1080.0f;
+
+                                        
+
+                                        // Mimic FFmpeg's 'force_original_aspect_ratio=decrease'
+
+                                        if (asset.placement != AssetPlacement::ALWAYS_ON_TOP) {
+
+                                            float s_ratio = std::min(1920.0f / effW, 1080.0f / effH);
+
+                                            effW *= s_ratio; effH *= s_ratio;
+
+                                        }
+
+                        
+
+                                        ImVec2 box_size_on_canvas = ImVec2(effW * v_scale, effH * v_scale);
+
+                                        ImVec2 anchor_on_canvas = ImVec2(canvas_pos.x + asset.x * v_scale, canvas_pos.y + asset.y * v_scale);
+
+                                        
+
+                                        // Auxiliary lines (Visual Guide)
+
+                                        draw_list->AddLine(ImVec2(canvas_pos.x, anchor_on_canvas.y), ImVec2(canvas_pos.x + canvas_size.x, anchor_on_canvas.y), IM_COL32(255, 255, 0, 40));
+
+                                        draw_list->AddLine(ImVec2(anchor_on_canvas.x, canvas_pos.y), ImVec2(anchor_on_canvas.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 0, 40));
+
+                        
+
+                                        // Asset Box (Centered on anchor)
+
+                                        ImVec2 p1 = ImVec2(anchor_on_canvas.x - box_size_on_canvas.x/2, anchor_on_canvas.y - box_size_on_canvas.y/2);
+
+                                        ImVec2 p2 = ImVec2(p1.x + box_size_on_canvas.x, p1.y + box_size_on_canvas.y);
+
+                                        
+
+                                        draw_list->PushClipRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), true);
+
+                                        draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 255, 50));
+
+                                        draw_list->AddRect(p1, p2, IM_COL32(0, 255, 255, 180), 0, 0, 2.0f);
+
+                                        
+
+                                        // Crosshair at anchor point
+
+                                        draw_list->AddLine(ImVec2(anchor_on_canvas.x - 10, anchor_on_canvas.y), ImVec2(anchor_on_canvas.x + 10, anchor_on_canvas.y), IM_COL32(255, 0, 0, 255), 2.0f);
+
+                                        draw_list->AddLine(ImVec2(anchor_on_canvas.x, anchor_on_canvas.y - 10), ImVec2(anchor_on_canvas.x, anchor_on_canvas.y + 10), IM_COL32(255, 0, 0, 255), 2.0f);
+
+                                        draw_list->PopClipRect();
+
+                        
 
                 ImGui::InvisibleButton("##canvas", canvas_size);
                 if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
