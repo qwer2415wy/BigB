@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <sstream>
 #include <iostream>
+#include "json.hpp"
+
+using json = nlohmann::json;
 
 void TranscriptionAnalyzer::setSegments(const std::vector<TranscriptionSegment>& segments) {
     m_segments = segments;
@@ -9,39 +12,34 @@ void TranscriptionAnalyzer::setSegments(const std::vector<TranscriptionSegment>&
 
 bool TranscriptionAnalyzer::parseJson(const std::string& jsonContent) {
     m_segments.clear();
-    
-    size_t pos = 0;
-    while ((pos = jsonContent.find("\"text\":", pos)) != std::string::npos) {
-        TranscriptionSegment seg;
-        
-        size_t quoteStart = jsonContent.find("\"", pos + 7);
-        if (quoteStart == std::string::npos) break;
-        quoteStart++;
-        size_t quoteEnd = jsonContent.find("\"", quoteStart);
-        if (quoteEnd == std::string::npos) break;
-        seg.text = jsonContent.substr(quoteStart, quoteEnd - quoteStart);
-        
-        if (seg.text == "ctx" || seg.text.find("[") != std::string::npos) {
-            pos = quoteEnd + 1;
-            continue;
-        }
+    try {
+        json j = json::parse(jsonContent);
+        json trans;
+        if (j.is_array()) trans = j;
+        else if (j.contains("transcription") && j["transcription"].is_array()) trans = j["transcription"];
+        else if (j.contains("result") && j["result"].contains("transcription")) trans = j["result"]["transcription"];
 
-        size_t objStart = jsonContent.rfind("{", pos);
-        size_t fromKey = jsonContent.find("\"from\":", objStart);
-        size_t toKey = jsonContent.find("\"to\":", objStart);
-        
-        if (fromKey != std::string::npos && toKey != std::string::npos) {
-            auto getVal = [&](size_t k) {
-                size_t vs = jsonContent.find_first_of("0123456789", k);
-                size_t ve = jsonContent.find_first_not_of("0123456789", vs);
-                return std::stod(jsonContent.substr(vs, ve - vs));
-            };
-            seg.start = getVal(fromKey) / 1000.0;
-            seg.end = getVal(toKey) / 1000.0;
-        }
+        if (!trans.is_null()) {
+            for (const auto& item : trans) {
+                TranscriptionSegment seg;
+                double fromVal = 0, toVal = 0;
+                if (item.contains("from")) fromVal = item["from"].get<double>();
+                else if (item.contains("offsets") && item["offsets"].contains("from")) fromVal = item["offsets"]["from"].get<double>();
+                
+                if (item.contains("to")) toVal = item["to"].get<double>();
+                else if (item.contains("offsets") && item["offsets"].contains("to")) toVal = item["offsets"]["to"].get<double>();
 
-        if (!seg.text.empty()) m_segments.push_back(seg);
-        pos = quoteEnd + 1;
+                seg.start = fromVal / 1000.0;
+                seg.end = toVal / 1000.0;
+                if (item.contains("text")) seg.text = item["text"].get<std::string>();
+                
+                if (!seg.text.empty() && seg.text != "[BLANK_AUDIO]") {
+                    m_segments.push_back(seg);
+                }
+            }
+        }
+    } catch (...) {
+        return false;
     }
     return !m_segments.empty();
 }
@@ -50,9 +48,7 @@ double TranscriptionAnalyzer::findStartKeyword(const std::vector<std::string>& k
     double lastEnd = -1.0;
     for (const auto& segment : m_segments) {
         double duration = segment.end - segment.start;
-        // Countdown segments are typically short. Avoid matching keywords in long sentences.
-        if (duration > 2.0) continue;
-
+        if (duration > 5.0) continue; // Allow slightly longer segments for leaders
         for (const auto& kw : keywords) {
             if (segment.text.find(kw) != std::string::npos) {
                 lastEnd = segment.end;

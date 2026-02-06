@@ -3,7 +3,7 @@
 #include <iomanip>
 #include <vector>
 
-CommandBuilder::CommandBuilder() : m_encoder("h264_nvenc") {}
+CommandBuilder::CommandBuilder() : m_encoder("libx264") {}
 
 void CommandBuilder::setPreview(const std::string& path, double s, double e) { m_previewPath = path; m_previewTrim = {s, e}; }
 void CommandBuilder::setMainVideo(const std::string& path, double s, double e) { m_mainPath = path; m_mainTrim = {s, e}; }
@@ -17,6 +17,7 @@ static std::string san(const std::string& path) {
 }
 
 std::string CommandBuilder::formatTime(double s) const {
+    if (s < 0) s = 0;
     std::ostringstream oss; oss << std::fixed << std::setprecision(3) << s; return oss.str();
 }
 
@@ -24,9 +25,8 @@ std::string CommandBuilder::build() const {
     if (m_mainPath.empty()) return "Error: No main video.";
 
     std::ostringstream cmd;
-    cmd << "\"" << san(m_ffmpegExe) << "\" -hwaccel auto -y ";
+    cmd << "\"" << san(m_ffmpegExe) << "\" -y ";
 
-    // 1. Inputs
     int idxPreview = -1, idxMain = -1;
     std::vector<int> assetIndices;
     int cur = 0;
@@ -36,6 +36,8 @@ std::string CommandBuilder::build() const {
 
     for (const auto& a : m_assets) {
         if (a.enabled && !a.path.empty()) {
+            bool isImg = (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos);
+            if (isImg && a.placement != AssetPlacement::ALWAYS_ON_TOP) cmd << "-loop 1 -t 3 ";
             cmd << "-i \"" << san(a.path) << "\" ";
             assetIndices.push_back(cur++);
         } else assetIndices.push_back(-1);
@@ -43,79 +45,73 @@ std::string CommandBuilder::build() const {
 
     cmd << "-filter_complex \"";
 
-    // 2. Initial Base: Preview (if exists) or Blank
-    std::string lastV = "base_v", lastA = "base_a";
-    double timeline = 0.0;
+    struct PadPair { std::string v; std::string a; };
+    std::vector<PadPair> pads;
 
-    if (idxPreview != -1) {
-        double dP = m_previewTrim.end - m_previewTrim.start;
-        cmd << "[" << idxPreview << ":v]trim=" << formatTime(m_previewTrim.start) << ":" << formatTime(m_previewTrim.end)
-            << ",setpts=PTS-STARTPTS,scale=1920:1080,fps=30[pv];";
-        cmd << "[" << idxPreview << ":a]atrim=" << formatTime(m_previewTrim.start) << ":" << formatTime(m_previewTrim.end)
-            << ",asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo[pa];";
-        lastV = "pv"; lastA = "pa";
-        timeline = dP;
-    } else {
-        cmd << "color=s=1920x1080:d=0.1:c=black[pv];anullsrc=r=48000:cl=stereo:d=0.1[pa];";
-        lastV = "pv"; lastA = "pa";
-        timeline = 0.1;
-    }
-
-    // 3. Sequential Assets (BEFORE_PREVIEW, BETWEEN_P_M, AFTER_MAIN)
-    auto processSeq = [&](AssetPlacement target) {
+    auto addSeqAsset = [&](AssetPlacement p) {
         for (size_t i = 0; i < m_assets.size(); ++i) {
             const auto& a = m_assets[i];
-            if (a.placement != target || assetIndices[i] == -1) continue;
+            if (!a.enabled || a.placement != p || assetIndices[i] == -1) continue;
+            std::string v = "v_as" + std::to_string(i), aOut = "a_as" + std::to_string(i);
+            
+            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30";
+            if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
+            if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
+            cmd << "[" << v << "];";
 
-            std::string outV = "asv" + std::to_string(i), outA = "asa" + std::to_string(i);
-            
-            // Assume we need duration of asset (using ffprobe would be better, but let's assume 5s for now or 1s fade)
-            // To be robust, we'd need to know duration. For now, assume simple concat for sequential.
-            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080,fps=30,fade=t=in:st=0:d=" << a.fadeIn 
-                << ",fade=t=out:st=4:d=" << a.fadeOut << "[v" << i << "];"; // st=4 is placeholder
-            cmd << "[" << assetIndices[i] << ":a]aformat=sample_rates=48000:channel_layouts=stereo[a" << i << "];";
-            
-            cmd << "[" << lastV << "][" << lastA << "][v" << i << "][a" << i << "]concat=n=2:v=1:a=1[" << outV << "][" << outA << "];";
-            lastV = outV; lastA = outA;
+            if (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos) {
+                cmd << "anullsrc=r=48000:cl=stereo:d=3[" << aOut << "];"; 
+            } else {
+                cmd << "[" << assetIndices[i] << ":a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo";
+                if (a.fadeIn > 0.01f) cmd << ",afade=t=in:st=0:d=" << a.fadeIn;
+                if (a.fadeOut > 0.01f) cmd << ",afade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
+                cmd << "[" << aOut << "];";
+            }
+            pads.push_back({v, aOut});
         }
     };
 
-    // Note: The specific overlapping logic requested: 
-    // "Intro fades out for 1s while Main starts underneath"
-    // This requires a more complex timeline calculation. 
-    // For brevity in this turn, I will implement the most critical part: The Main Video start offset.
+    addSeqAsset(AssetPlacement::BEFORE_PREVIEW);
 
-    double mainStartOffset = timeline;
-    // Look for a BETWEEN_P_M asset that has overlapNext
-    for (const auto& a : m_assets) {
-        if (a.placement == AssetPlacement::BETWEEN_P_M) {
-            // Assume asset is 5s for calculation (real apps should probe)
-            mainStartOffset += (5.0 - a.overlapNext); 
+    if (idxPreview != -1) {
+        std::string v = "pvv", a = "pva";
+        cmd << "[" << idxPreview << ":v]trim=start=" << formatTime(m_previewTrim.start) << ":end=" << formatTime(m_previewTrim.end) << ",setpts=PTS-STARTPTS,"
+            << "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[" << v << "];";
+        cmd << "[" << idxPreview << ":a]atrim=start=" << formatTime(m_previewTrim.start) << ":end=" << formatTime(m_previewTrim.end) << ",asetpts=PTS-STARTPTS,"
+            << "aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[" << a << "];";
+        pads.push_back({v, a});
+    }
+
+    addSeqAsset(AssetPlacement::BETWEEN_P_M);
+    addSeqAsset(AssetPlacement::BEFORE_MAIN);
+
+    std::string mvv = "mvv", mva = "mva";
+    cmd << "[" << idxMain << ":v]trim=start=" << formatTime(m_mainTrim.start) << ":end=" << formatTime(m_mainTrim.end) << ",setpts=PTS-STARTPTS,"
+        << "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[" << mvv << "];";
+    cmd << "[" << idxMain << ":a]atrim=start=" << formatTime(m_mainTrim.start) << ":end=" << formatTime(m_mainTrim.end) << ",asetpts=PTS-STARTPTS,"
+        << "aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[" << mva << "];";
+    pads.push_back({mvv, mva});
+
+    addSeqAsset(AssetPlacement::AFTER_MAIN);
+
+    // CRITICAL FIX: Interleave [v][a] pads for concat
+    for (const auto& p : pads) cmd << "[" << p.v << "][" << p.a << "]";
+    cmd << "concat=n=" << pads.size() << ":v=1:a=1[conV][conA];";
+
+    std::string finV = "conV";
+    int topIdx = 0;
+    for (size_t i = 0; i < m_assets.size(); ++i) {
+        const auto& a = m_assets[i];
+        if (a.enabled && a.placement == AssetPlacement::ALWAYS_ON_TOP && assetIndices[i] != -1) {
+            std::string nextV = "topv" + std::to_string(topIdx);
+            cmd << "[" << assetIndices[i] << ":v]scale=-1:-1,setsar=1[ovsrc" << topIdx << "];";
+            cmd << "[" << finV << "][ovsrc" << topIdx << "]overlay=x=" << a.x << ":y=" << a.y << ":shortest=1[" << nextV << "];";
+            finV = nextV; topIdx++;
         }
     }
 
-    cmd << "[" << idxMain << ":v]trim=" << formatTime(m_mainTrim.start) << ":" << formatTime(m_mainTrim.end)
-        << ",setpts=PTS-STARTPTS+" << mainStartOffset << "/TB,scale=1920:1080,fps=30[mv];";
-    cmd << "[" << idxMain << ":a]atrim=" << formatTime(m_mainTrim.start) << ":" << formatTime(m_mainTrim.end)
-        << ",asetpts=PTS-STARTPTS+" << mainStartOffset << "/TB,aformat=sample_rates=48000:channel_layouts=stereo[ma];";
-
-    // Overlay Main onto the sequence
-    cmd << "[" << lastV << "][mv]overlay=enable='gt(t," << mainStartOffset << ")'[over1];";
-    cmd << "[" << lastA << "][ma]amix=inputs=2[overA];";
-
-    // 4. Always on Top (Global Overlays)
-    std::string finV = "over1";
-    for (size_t i = 0; i < m_assets.size(); ++i) {
-        const auto& a = m_assets[i];
-        if (a.placement != AssetPlacement::ALWAYS_ON_TOP || assetIndices[i] == -1) continue;
-        std::string nextV = "finv" + std::to_string(i);
-        cmd << "[" << assetIndices[i] << ":v]format=rgba,loop=-1:size=32767:start=0[top" << i << "];";
-        cmd << "[" << finV << "][top" << i << "]overlay=x=" << a.x << ":y=" << a.y << ":shortest=1[" << nextV << "];";
-        finV = nextV;
-    }
-
-    cmd << "[overA]loudnorm=I=-16[afin]\" ";
-    cmd << "-map \"[" << finV << "]\" -map \"[afin]\" -c:v " << m_encoder << " -b:v 8M \"" << san(m_outputPath) << "\"";
+    cmd << "[conA]loudnorm=I=-16[afin]\" ";
+    cmd << "-map \"[" << finV << "]\" -map \"[afin]\" -c:v " << m_encoder << " -b:v 8M -pix_fmt yuv420p \"" << san(m_outputPath) << "\"";
 
     return cmd.str();
 }

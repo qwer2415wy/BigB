@@ -7,6 +7,7 @@
 enum class AssetPlacement {
     BEFORE_PREVIEW,     // 最一開始
     BETWEEN_P_M,        // 預告與正片之間
+    BEFORE_MAIN,        // 正片前
     AFTER_MAIN,         // 結尾
     ALWAYS_ON_TOP       // 全局疊加 (如 Bar)
 };
@@ -21,6 +22,8 @@ struct AssetConfig {
     float fadeOut = 0.0f;
     float overlapNext = 0.0f; // 緩出時，下一個片段提前開始的秒數
     bool enabled = true;
+    int layer = 0;
+    bool randomInsert = false;
 };
 
 struct ActorConfig {

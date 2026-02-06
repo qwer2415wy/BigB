@@ -58,6 +58,7 @@ private:
     void openFileDialog(); 
     void openSaveDialog(); // New: Save As dialog
     std::string browseForFile(const char* filter);
+    int runSystemCommand(const std::string& utf8Cmd);
 
     // Encoding Helper
     std::string ToUtf8(const std::string& str);

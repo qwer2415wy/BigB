@@ -5,6 +5,8 @@
 #include <dwmapi.h>
 #include <GL/gl.h>
 #include <tchar.h>
+#include <iostream>
+#include <filesystem>
 #include "MainWindow.hpp"
 #include "DependencyManager.hpp"
 
@@ -21,20 +23,27 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 // Main Code
 int main(int, char**)
 {
+    // Fix UTF-8 characters in Console
+    SetConsoleOutputCP(65001);
+    SetConsoleCP(65001);
+
+    // Allocate console for debugging
+    AllocConsole();
+    FILE* fDummy;
+    freopen_s(&fDummy, "CONOUT$", "w", stdout);
+    freopen_s(&fDummy, "CONOUT$", "w", stderr);
+    
+    std::cout << "Video Automation Tool - Debug Console (UTF-8 Mode)" << std::endl;
+
     // Fix blurry text by enabling DPI awareness
     ::SetProcessDPIAware();
-
-    // Check Env
-    DependencyManager depMgr;
 
     WNDCLASSEXW wc = { sizeof(wc), CS_OWNDC, WndProc, 0L, 0L, GetModuleHandle(nullptr), nullptr, nullptr, nullptr, nullptr, L"ImGui Example", nullptr };
     ::RegisterClassExW(&wc);
     
-    // Create standard resizable window with title bar
     HWND hwnd = ::CreateWindowExW(0, wc.lpszClassName, L"Video Automation Tool", WS_OVERLAPPEDWINDOW, 
                                  100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
 
-    // Initialize OpenGL
     if (!CreateDeviceWGL(hwnd, &wc))
     {
         CleanupDeviceWGL(hwnd, &wc);
@@ -45,12 +54,10 @@ int main(int, char**)
     ::ShowWindow(hwnd, SW_SHOWDEFAULT);
     ::UpdateWindow(hwnd);
 
-    // Setup Dear ImGui context
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     
-    // Fix imgui.ini location once and for all using absolute exe path
     wchar_t exePath[MAX_PATH];
     GetModuleFileNameW(NULL, exePath, MAX_PATH);
     std::filesystem::path iniPath = std::filesystem::path(exePath).parent_path() / "imgui.ini";
@@ -58,22 +65,15 @@ int main(int, char**)
     io.IniFilename = iniPathStr.c_str();
 
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-
-    // Load Chinese Font (Microsoft JhengHei)
     io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\msjh.ttc", 18.0f, NULL, io.Fonts->GetGlyphRangesChineseFull());
-
-    // Setup Dear ImGui style
     ImGui::StyleColorsDark();
 
-    // Setup Platform/Renderer backends
     ImGui_ImplWin32_InitForOpenGL(hwnd);
     ImGui_ImplOpenGL3_Init();
 
-    // Dark grey background for the Win32 client area
     ImVec4 clear_color = ImVec4(0.10f, 0.10f, 0.10f, 1.00f);
     MainWindow gui((void*)hwnd);
 
-    // Main loop
     bool done = false;
     while (!done)
     {
@@ -87,12 +87,10 @@ int main(int, char**)
         }
         if (done) break;
 
-        // Start the Dear ImGui frame
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        // Ensure ImGui and OpenGL know the current window size
         RECT rect;
         ::GetClientRect(hwnd, &rect);
         int width = rect.right - rect.left;
@@ -101,7 +99,6 @@ int main(int, char**)
 
         gui.Render();
 
-        // Rendering
         ImGui::Render();
         glViewport(0, 0, width, height);
         glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
@@ -113,7 +110,6 @@ int main(int, char**)
         ::ReleaseDC(hwnd, hDc);
     }
 
-    // Cleanup
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -125,7 +121,6 @@ int main(int, char**)
     return 0;
 }
 
-// Helper functions for WGL (OpenGL on Windows)
 bool CreateDeviceWGL(HWND hWnd, WNDCLASSEXW* wc)
 {
     PIXELFORMATDESCRIPTOR pfd = {
@@ -150,7 +145,6 @@ void CleanupDeviceWGL(HWND hWnd, WNDCLASSEXW* wc)
     if (g_hRC) wglDeleteContext(g_hRC);
 }
 
-// Win32 message handler
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -161,12 +155,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
     case WM_SIZE:
         if (wParam != SIZE_MINIMIZED) {
-            // Update OpenGL viewport when window is resized
             glViewport(0, 0, LOWORD(lParam), HIWORD(lParam));
         }
         return 0;
     case WM_SYSCOMMAND:
-        if ((wParam & 0xfff0) == SC_KEYMENU) // Disable ALT application menu
+        if ((wParam & 0xfff0) == SC_KEYMENU)
             return 0;
         break;
     case WM_DESTROY:
