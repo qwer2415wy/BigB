@@ -34,6 +34,7 @@ private:
         bool m_showActorEditor = false;
         bool m_focusActorEditor = false;
         bool m_dialogActive = false;
+    bool m_showOverwritePopup = false;
     bool m_actorMgrSaved = false;
     float m_saveMsgTimer = 0.0f;
     int m_assetEditIdx = -1;
