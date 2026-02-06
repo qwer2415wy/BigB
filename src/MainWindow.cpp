@@ -440,8 +440,7 @@ std::string MainWindow::browseForFile(const char* filter) {
     if (GetOpenFileNameA(&ofn) == TRUE) result = ToUtf8(szFile);
     
     // CRITICAL: Clear ImGui's mouse button state to consume any clicks that happened during the dialog.
-    // This prevents the button from triggering again in the next frame.
-    ImGui::GetIO().ClearInputMouseButtons();
+    for (int i = 0; i < 5; i++) ImGui::GetIO().MouseDown[i] = false;
     
     m_dialogActive = false;
     return result;
