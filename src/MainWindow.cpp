@@ -350,7 +350,7 @@ void MainWindow::Render() {
             ImGui::EndGroup();
             if (m_assetEditIdx != -1 && m_assetEditIdx < (int)a.assets.size()) {
                 auto& asset = a.assets[m_assetEditIdx];
-                ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Appearing);
+                ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
                 ImGui::Begin("Edit Asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
                 
                 char abB[128]; strncpy(abB, asset.name.c_str(), 127); if (ImGui::InputText("Name", abB, 128)) asset.name = abB;
@@ -361,45 +361,64 @@ void MainWindow::Render() {
                 int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
                 
                 ImGui::Separator();
-                ImGui::Text("Positioning (1920x1080):");
-                ImGui::DragInt("X", &asset.x, 1.0f, 0, 1920);
-                ImGui::DragInt("Y", &asset.y, 1.0f, 0, 1080);
-                if (ImGui::Button("Center Horizontally")) asset.x = (1920 - 400) / 2; // Rough estimate center
-                ImGui::SameLine(); if (ImGui::Button("Center Vertically")) asset.y = (1080 - 300) / 2;
+                ImGui::Text("Positioning (Standard 1920x1080):");
+                ImGui::PushItemWidth(120);
+                if (ImGui::DragInt("X Axis", &asset.x, 1.0f, 0, 1920)) { if(asset.x < 0) asset.x = 0; if(asset.x > 1920) asset.x = 1920; }
+                ImGui::SameLine();
+                if (ImGui::DragInt("Y Axis", &asset.y, 1.0f, 0, 1080)) { if(asset.y < 0) asset.y = 0; if(asset.y > 1080) asset.y = 1080; }
+                ImGui::PopItemWidth();
 
-                // --- Visual Positioner (Mini Canvas) ---
+                if (ImGui::Button("Center H")) asset.x = (1920 - 400) / 2; 
+                ImGui::SameLine(); if (ImGui::Button("Center V")) asset.y = (1080 - 300) / 2;
+                ImGui::SameLine(); if (ImGui::Button("Reset (0,0)")) { asset.x = 0; asset.y = 0; }
+
+                // --- Enhanced Visual Positioner (Mini Canvas) ---
                 ImGui::Spacing();
-                ImGui::Text("Visual Guide (Drag to move):");
+                ImGui::TextColored(ImVec4(0.7f, 0.7f, 1.0f, 1.0f), "Visual Guide (Drag to Position):");
+                
                 ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
-                float scale = 0.2f; // 1/5 scale
-                ImVec2 canvas_size = ImVec2(1920 * scale, 1080 * scale);
+                float v_scale = 0.25f; // 1/4 scale for better visibility
+                ImVec2 canvas_size = ImVec2(1920 * v_scale, 1080 * v_scale);
                 
                 ImDrawList* draw_list = ImGui::GetWindowDrawList();
-                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(30, 30, 30, 255));
-                draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 255, 100));
+                // Draw canvas background
+                draw_list->AddRectFilled(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(20, 20, 20, 255));
+                draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(100, 100, 100, 255), 0, 0, 2.0f);
                 
-                // Draw asset representation
-                ImVec2 asset_p1 = ImVec2(canvas_pos.x + asset.x * scale, canvas_pos.y + asset.y * scale);
-                ImVec2 asset_p2 = ImVec2(asset_p1.x + 40, asset_p1.y + 30); // Miniature asset box
-                draw_list->AddRectFilled(asset_p1, asset_p2, IM_COL32(0, 255, 255, 150));
-                draw_list->AddText(ImVec2(asset_p1.x + 2, asset_p1.y + 2), IM_COL32_WHITE, "Asset");
+                // Calculate asset center/pivot in canvas coordinates
+                ImVec2 asset_origin = ImVec2(canvas_pos.x + asset.x * v_scale, canvas_pos.y + asset.y * v_scale);
+                
+                // Draw Auxiliary Lines (Crosshair lines reaching to edges)
+                draw_list->AddLine(ImVec2(canvas_pos.x, asset_origin.y), ImVec2(canvas_pos.x + canvas_size.x, asset_origin.y), IM_COL32(255, 255, 0, 80), 1.0f);
+                draw_list->AddLine(ImVec2(asset_origin.x, canvas_pos.y), ImVec2(asset_origin.x, canvas_pos.y + canvas_size.y), IM_COL32(255, 255, 0, 80), 1.0f);
+
+                // Draw Asset Box
+                ImVec2 asset_box_size = ImVec2(60, 45); // Representative size
+                draw_list->AddRectFilled(asset_origin, ImVec2(asset_origin.x + asset_box_size.x, asset_origin.y + asset_box_size.y), IM_COL32(0, 255, 255, 120));
+                draw_list->AddRect(asset_origin, ImVec2(asset_origin.x + asset_box_size.x, asset_origin.y + asset_box_size.y), IM_COL32(0, 255, 255, 255));
+                
+                // Draw origin crosshair (The actual X,Y point)
+                float ch_size = 5.0f;
+                draw_list->AddLine(ImVec2(asset_origin.x - ch_size, asset_origin.y), ImVec2(asset_origin.x + ch_size, asset_origin.y), IM_COL32(255, 0, 0, 255), 2.0f);
+                draw_list->AddLine(ImVec2(asset_origin.x, asset_origin.y - ch_size), ImVec2(asset_origin.x, asset_origin.y + ch_size), IM_COL32(255, 0, 0, 255), 2.0f);
 
                 // Interaction logic
                 ImGui::InvisibleButton("##canvas", canvas_size);
                 if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
                     ImVec2 mouse_pos = ImGui::GetIO().MousePos;
-                    asset.x = (int)((mouse_pos.x - canvas_pos.x) / scale);
-                    asset.y = (int)((mouse_pos.y - canvas_pos.y) / scale);
-                    // Clamp
+                    asset.x = (int)((mouse_pos.x - canvas_pos.x) / v_scale);
+                    asset.y = (int)((mouse_pos.y - canvas_pos.y) / v_scale);
+                    // Clamp strictly
                     if (asset.x < 0) asset.x = 0; if (asset.x > 1920) asset.x = 1920;
                     if (asset.y < 0) asset.y = 0; if (asset.y > 1080) asset.y = 1080;
                 }
                 // --- End Visual Positioner ---
 
                 ImGui::Separator();
+                ImGui::Text("Effects:");
                 ImGui::DragFloat("Fade In (s)", &asset.fadeIn, 0.05f, 0.0f, 2.0f, "%.2f");
                 ImGui::DragFloat("Fade Out (s)", &asset.fadeOut, 0.05f, 0.0f, 2.0f, "%.2f");
-                if (ImGui::Button("OK", ImVec2(80, 30))) m_assetEditIdx = -1;
+                if (ImGui::Button("OK", ImVec2(100, 30))) m_assetEditIdx = -1;
                 ImGui::End();
             }
         }
@@ -419,6 +438,10 @@ std::string MainWindow::browseForFile(const char* filter) {
     
     std::string result = "";
     if (GetOpenFileNameA(&ofn) == TRUE) result = ToUtf8(szFile);
+    
+    // CRITICAL: Clear ImGui's mouse button state to consume any clicks that happened during the dialog.
+    // This prevents the button from triggering again in the next frame.
+    ImGui::GetIO().ClearInputMouseButtons();
     
     m_dialogActive = false;
     return result;
