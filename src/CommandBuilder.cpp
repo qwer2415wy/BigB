@@ -3,7 +3,7 @@
 #include <iomanip>
 #include <vector>
 
-CommandBuilder::CommandBuilder() : m_encoder("libx264") {}
+CommandBuilder::CommandBuilder() {}
 
 void CommandBuilder::setPreview(const std::string& path, double s, double e) { m_previewPath = path; m_previewTrim = {s, e}; }
 void CommandBuilder::setMainVideo(const std::string& path, double s, double e) { m_mainPath = path; m_mainTrim = {s, e}; }

@@ -12,6 +12,7 @@ public:
     // 檢查 Whisper.cpp 是否可用
     bool checkWhisper();
     bool checkWhisperModel(const std::string& modelName);
+    bool hasEncoder(const std::string& encoderName);
 
     // 嘗試自動安裝
     bool installFFmpeg();

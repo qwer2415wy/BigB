@@ -116,14 +116,19 @@ void MainWindow::runProcessingPipeline() {
         depMgr.checkFFmpeg();
         depMgr.checkWhisper();
         depMgr.checkWhisperModel("base");
+        
+        bool useGpu = depMgr.hasEncoder("nvenc");
+        if (useGpu) log("Hardware acceleration (NVENC) detected and enabled!");
+        else log("Using software encoder (libx264).");
 
         wchar_t tempPathW[MAX_PATH];
         GetTempPathW(MAX_PATH, tempPathW);
         fs::path systemTempDir = fs::path(tempPathW);
 
-        auto processVideo = [&](const std::string& input, const std::string& label, bool isMain) -> std::pair<double, double> {
+        auto processVideo = [&](const std::string& input, const std::string& label, bool isMain, float progressStart) -> std::pair<double, double> {
             if (input.empty()) return {0.0, -1.0};
             log("--- Analyzing " + label + " ---");
+            m_progress = progressStart;
             
             double duration = 0.0;
             std::string durLog = (systemTempDir / (label + "_dur.txt")).string();
@@ -132,6 +137,7 @@ void MainWindow::runProcessingPipeline() {
                 std::ifstream ifs(ToWide(durLog).c_str()); ifs >> duration; ifs.close(); fs::remove(ToWide(durLog));
                 log(label + " natural duration: " + std::to_string(duration));
             }
+            m_progress = progressStart + 0.05f;
 
             const double HEAD_SIZE = 5.0;
             const double TAIL_SIZE = 10.0;
@@ -149,16 +155,19 @@ void MainWindow::runProcessingPipeline() {
                 extractCmd = "\"" + depMgr.getFFmpegPath() + "\" -y -i \"" + input + "\" -ar 16000 -ac 1 -c:a pcm_s16le \"" + audioWav + "\"";
             }
             runSystemCommand(extractCmd);
+            m_progress = progressStart + 0.15f;
 
             std::string whisperJson = audioWav + ".json";
             std::string whisperCmd = "\"" + depMgr.getWhisperPath() + "\" -m \"" + depMgr.getWhisperModelPath() + "\" -f \"" + audioWav + "\" -oj -sow -l zh --prompt \"以下是繁體中文內容。\"";
             runSystemCommand(whisperCmd);
+            m_progress = progressStart + 0.25f;
 
             std::string silenceLog = audioWav + ".silence.txt";
             std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
                                      "-af \"aselect='lt(t," + std::to_string(HEAD_SIZE + 2.0) + ")+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-40dB:d=0.1\" "
                                      "-f null - 2> \"" + silenceLog + "\"";
             runSystemCommand(silenceCmd);
+            m_progress = progressStart + 0.35f;
 
             TranscriptionAnalyzer analyzer;
             std::ifstream jf(ToWide(whisperJson).c_str());
@@ -190,30 +199,41 @@ void MainWindow::runProcessingPipeline() {
                 tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
             }
 
+            // Refined End Detection: Only look at the last 3 seconds
             const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();
-                if (lastSeg.text.find("好") != std::string::npos || lastSeg.text.find("OK") != std::string::npos) {
-                    double gLastS = lastSeg.start;
-                    if (isLong && lastSeg.start > HEAD_SIZE) gLastS = (lastSeg.start - HEAD_SIZE) + (duration - TAIL_SIZE);
-                    if (globalKwEnd == 0.0 || globalKwEnd > gLastS) globalKwEnd = gLastS;
+                double gLastS = lastSeg.start;
+                if (isLong && lastSeg.start > HEAD_SIZE) gLastS = (lastSeg.start - HEAD_SIZE) + (duration - TAIL_SIZE);
+                
+                // Only consider keywords within the last 3 seconds
+                if (gLastS > (duration - 3.0)) {
+                    if (lastSeg.text.find("好") != std::string::npos || lastSeg.text.find("OK") != std::string::npos) {
+                        if (globalKwEnd == 0.0 || globalKwEnd > gLastS) globalKwEnd = gLastS;
+                    }
                 }
             }
-            double searchEndLimit = (globalKwEnd > 0.0) ? globalKwEnd : duration;
+            
+            double searchEndLimit = (globalKwEnd > (duration - 3.0)) ? globalKwEnd : duration;
             double tE = sd.getLastNonSilentPointBefore(searchEndLimit, tS);
 
             log(label + " Final Trim: [" + std::to_string(tS) + " to " + std::to_string(tE) + "]");
 
             fs::remove(ToWide(audioWav)); fs::remove(ToWide(whisperJson)); fs::remove(ToWide(silenceLog));
+            m_progress = progressStart + 0.40f;
             return std::make_pair(tS, tE);
         };
 
-        auto resP = processVideo(m_previewPathBuf, "Preview", false);
-        auto resM = processVideo(m_mainPathBuf, "Main", true);
+        auto resP = processVideo(m_previewPathBuf, "Preview", false, 0.05f);
+        auto resM = processVideo(m_mainPathBuf, "Main", true, 0.45f);
 
         log("Step 5: Final Rendering Preparation...");
+        m_progress = 0.85f;
         CommandBuilder cmdBuilder;
         cmdBuilder.setExecutable(depMgr.getFFmpegPath());
+        if (useGpu) cmdBuilder.setEncoder("h264_nvenc");
+        else cmdBuilder.setEncoder("libx264");
+
         if (m_previewPathBuf[0] != '\0') {
             cmdBuilder.setPreview(m_previewPathBuf, resP.first, resP.second);
         }

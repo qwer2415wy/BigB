@@ -85,6 +85,32 @@ bool DependencyManager::checkWhisperModel(const std::string& modelName) {
     return false;
 }
 
+bool DependencyManager::hasEncoder(const std::string& encoderName) {
+    char tempPath[MAX_PATH];
+    GetTempPathA(MAX_PATH, tempPath);
+    std::string logFile = std::string(tempPath) + "bigb_enc_check.txt";
+    
+    std::string cmd = "\"" + getFFmpegPath() + "\" -encoders > \"" + logFile + "\" 2>&1";
+    
+    // Simple system call for checking
+    std::system(cmd.c_str());
+    
+    std::ifstream ifs(logFile);
+    if (!ifs.is_open()) return false;
+    
+    std::string line;
+    bool found = false;
+    while (std::getline(ifs, line)) {
+        if (line.find(encoderName) != std::string::npos) {
+            found = true;
+            break;
+        }
+    }
+    ifs.close();
+    fs::remove(logFile);
+    return found;
+}
+
 bool DependencyManager::isCommandAvailable(const std::string& cmd) {
     std::string checkCmd = cmd + " > nul 2>&1";
     return std::system(checkCmd.c_str()) == 0;
