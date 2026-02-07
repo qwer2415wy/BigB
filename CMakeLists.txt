@@ -46,6 +46,10 @@ add_executable(VideoAutomationTool WIN32 ${SOURCES})
 target_link_libraries(VideoAutomationTool PRIVATE 
     opengl32
     dwmapi
+    mfplat
+    mfreadwrite
+    mfuuid
+    ole32
 )
 
 # Installation rules

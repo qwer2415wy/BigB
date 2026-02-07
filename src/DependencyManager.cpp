@@ -42,6 +42,10 @@ bool runSilentCommand(const std::string& utf8Cmd) {
     return false;
 }
 
+bool runVisibleCommand(const std::string& utf8Cmd) {
+    return std::system(utf8Cmd.c_str()) == 0;
+}
+
 bool DependencyManager::checkFFmpeg() {
     fs::path appDir = getAppDir();
     fs::path localFFmpeg = appDir / m_localToolsDir / "ffmpeg.exe";
@@ -123,7 +127,7 @@ bool DependencyManager::isCommandAvailable(const std::string& cmd) {
     return std::system(checkCmd.c_str()) == 0;
 }
 
-bool DependencyManager::installFFmpeg() {
+bool DependencyManager::installFFmpeg(bool showProgress) {
     fs::path appDir = getAppDir();
     fs::path toolsDir = appDir / m_localToolsDir;
     if (!fs::exists(toolsDir)) fs::create_directories(toolsDir);
@@ -131,11 +135,19 @@ bool DependencyManager::installFFmpeg() {
     std::string url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
     std::string zipPath = (toolsDir / "ffmpeg.zip").string();
     
-    std::string psDownload = "powershell -NoProfile -Command \"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + zipPath + "'\"";
-    if (!runSilentCommand(psDownload)) return false;
+    std::string psDownload = "powershell -NoProfile -Command \"$ProgressPreference='Continue'; Invoke-WebRequest -Uri '" + url + "' -OutFile '" + zipPath + "'\"";
+    if (showProgress) {
+        if (!runVisibleCommand(psDownload)) return false;
+    } else {
+        if (!runSilentCommand(psDownload)) return false;
+    }
 
     std::string psUnzip = "powershell -NoProfile -Command \"Expand-Archive -Path '" + zipPath + "' -DestinationPath '" + toolsDir.string() + "' -Force\"";
-    if (!runSilentCommand(psUnzip)) return false;
+    if (showProgress) {
+        if (!runVisibleCommand(psUnzip)) return false;
+    } else {
+        if (!runSilentCommand(psUnzip)) return false;
+    }
 
     for (auto& p : fs::recursive_directory_iterator(toolsDir)) {
         if (p.path().filename() == "ffmpeg.exe") fs::rename(p.path(), toolsDir / "ffmpeg.exe");
@@ -176,7 +188,7 @@ bool DependencyManager::downloadWhisperModel(const std::string& modelName) {
     return true;
 }
 
-bool DependencyManager::installWhisper() {
+bool DependencyManager::installWhisper(bool showProgress) {
     fs::path appDir = getAppDir();
     fs::path toolsDir = appDir / m_localToolsDir;
     if (!fs::exists(toolsDir)) fs::create_directories(toolsDir);
@@ -184,11 +196,19 @@ bool DependencyManager::installWhisper() {
     std::string url = "https://github.com/ggerganov/whisper.cpp/releases/download/v1.5.4/whisper-cublas-12.2.0-bin-x64.zip"; 
     std::string zipPath = (toolsDir / "whisper.zip").string();
     
-    std::string psDownload = "powershell -NoProfile -Command \"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + zipPath + "'\"";
-    if (!runSilentCommand(psDownload)) return false;
+    std::string psDownload = "powershell -NoProfile -Command \"$ProgressPreference='Continue'; Invoke-WebRequest -Uri '" + url + "' -OutFile '" + zipPath + "'\"";
+    if (showProgress) {
+        if (!runVisibleCommand(psDownload)) return false;
+    } else {
+        if (!runSilentCommand(psDownload)) return false;
+    }
 
     std::string psUnzip = "powershell -NoProfile -Command \"Expand-Archive -Path '" + zipPath + "' -DestinationPath '" + toolsDir.string() + "' -Force\"";
-    if (!runSilentCommand(psUnzip)) return false;
+    if (showProgress) {
+        if (!runVisibleCommand(psUnzip)) return false;
+    } else {
+        if (!runSilentCommand(psUnzip)) return false;
+    }
 
     for (auto& p : fs::recursive_directory_iterator(toolsDir)) {
         if (p.path().filename().string().find("main.exe") != std::string::npos || 

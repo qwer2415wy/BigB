@@ -1,6 +1,10 @@
 #include "MainWindow.hpp"
 #include <windows.h>
 #include <commdlg.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <combaseapi.h>
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -18,6 +22,58 @@ namespace fs = std::filesystem;
 #include "CommandBuilder.hpp"
 #include "TranscriptionAnalyzer.hpp"
 #include "SilenceDetector.hpp"
+
+template <typename T>
+void SafeRelease(T** ppT)
+{
+    if (ppT && *ppT) {
+        (*ppT)->Release();
+        *ppT = nullptr;
+    }
+}
+
+static bool ProbeVideoDimensionsMF(const std::wstring& path, int& outW, int& outH, int& outRot)
+{
+    outW = 0;
+    outH = 0;
+    outRot = 0;
+
+    HRESULT hrCo = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    bool coInit = SUCCEEDED(hrCo);
+
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr)) {
+        if (coInit) CoUninitialize();
+        return false;
+    }
+
+    IMFSourceReader* reader = nullptr;
+    IMFMediaType* type = nullptr;
+
+    hr = MFCreateSourceReaderFromURL(path.c_str(), NULL, &reader);
+    if (SUCCEEDED(hr)) {
+        hr = reader->GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &type);
+        if (SUCCEEDED(hr)) {
+            UINT32 w = 0, h = 0;
+            if (SUCCEEDED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h))) {
+                outW = static_cast<int>(w);
+                outH = static_cast<int>(h);
+            }
+
+            UINT32 rot = 0;
+            if (SUCCEEDED(type->GetUINT32(MF_MT_VIDEO_ROTATION, &rot))) {
+                outRot = static_cast<int>(rot);
+            }
+        }
+    }
+
+    SafeRelease(&type);
+    SafeRelease(&reader);
+    MFShutdown();
+    if (coInit) CoUninitialize();
+
+    return outW > 0 && outH > 0;
+}
 
 // Helper to display a little (?) mark which shows a tooltip when hovered.
 static void HelpMarker(const char* desc)
@@ -391,70 +447,18 @@ void MainWindow::Render() {
 
                                                 if (!imgSuccess) {
 
-                                                    // 2. Video Check (Robust ffprobe)
+                                                    // 2. Video Check (Media Foundation)
 
                                                     std::thread([p, &asset, this]() {
-
-                                                        DependencyManager dm; dm.checkFFmpeg();
-
-                                                        // Query W, H, and rotation. 
-
-                                                        // Format command string carefully for Windows cmd.exe /c
-
-                                                        std::string ffprobe = dm.getFFprobePath();
-
-                                                        std::string cmd = "\"" + ffprobe + "\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + p + "\"";
-
-                                                        
-
-                                                        // Windows Trick: wrap the entire command in an extra set of quotes
-
-                                                        std::wstring wcmd = L"cmd.exe /c \"\"" + ToWide(ffprobe) + L"\" -v error -select_streams v:0 -show_entries stream=width,height:side_data=rotation -of csv=p=0 \"" + ToWide(p) + L"\"\"";
-
-                                                        
-
                                                         int w = 0, h = 0, rot = 0;
-
-                                                        FILE* pipe = _wpopen(wcmd.c_str(), L"r");
-
-                                                        if (pipe) {
-
-                                                            char buf[256];
-
-                                                            if (fgets(buf, 256, pipe)) {
-
-                                                                std::string out(buf);
-
-                                                                std::replace(out.begin(), out.end(), ',', ' ');
-
-                                                                std::stringstream ss(out);
-
-                                                                ss >> w >> h >> rot;
-
-                                                            }
-
-                                                            _pclose(pipe);
-
-                                                        }
-
-                        
-
-                                                        if (std::abs(rot) == 90 || std::abs(rot) == 270) std::swap(w, h);
-
-                                                        
-
-                                                        if (w > 0) { 
-
-                                                            asset.width = w; asset.height = h; 
-
-                                                        } else { 
-
+                                                        if (ProbeVideoDimensionsMF(ToWide(p), w, h, rot)) {
+                                                            if (rot == 90 || rot == 270) std::swap(w, h);
+                                                            asset.width = w;
+                                                            asset.height = h;
+                                                        } else {
                                                             asset.width = 0; // Failure flag
-
                                                             log("Failed to detect dimensions for: " + p);
-
                                                         }
-
                                                     }).detach();
 
                                                 }

@@ -15,8 +15,8 @@ public:
     bool hasEncoder(const std::string& encoderName);
 
     // 嘗試自動安裝
-    bool installFFmpeg();
-    bool installWhisper(); // 新增此行
+    bool installFFmpeg(bool showProgress = true);
+    bool installWhisper(bool showProgress = true);
 
     // 嘗試下載 Whisper 模型
     bool downloadWhisperModel(const std::string& modelName = "base");
