@@ -12,14 +12,38 @@
 ## 2. 技術堆疊 (Technology Stack)
 
 *   **語言**: C++ 17
-*   **GUI 框架**: Qt 6 (Widgets)
+*   **GUI 框架**: ImGui (Win32 + OpenGL)
 *   **建置系統**: CMake
 *   **核心依賴**:
+    *   `ImGui`: GUI 與輸入互動 (以 submodule 方式管理)。
     *   `Whisper.cpp`: 語音識別 (STT)。
-    *   `FFmpeg (CLI)`: 透過 `QProcess` 調用進行媒體處理。
+    *   `FFmpeg (CLI)`: 媒體處理與轉檔。
     *   `nlohmann/json`: 設定檔解析。
+    *   `Media Foundation`: 影片長寬與旋轉資訊讀取 (Windows 內建)。
 
-## 3. 程式規範與標準 (Compliance Standards)
+## 3. 快速開始 (Quick Start)
+
+### 3.1 取得專案
+```bash
+git clone https://github.com/qwer2415wy/BigB.git
+cd BigB
+git submodule update --init --recursive
+```
+
+### 3.2 建置
+```bash
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+### 3.3 第一次啟動
+* 程式會執行前置檢查，並在缺少時自動下載：
+  * `FFmpeg` / `ffprobe`
+  * `Whisper.cpp`
+  * `Whisper base` 模型
+* 若下載失敗，控制台會顯示手動安裝連結與提示。
+
+## 4. 程式規範與標準 (Compliance Standards)
 
 ### 3.1 編碼規範
 *   **命名慣例**: 
@@ -27,7 +51,7 @@
     *   變數與函式名: `camelCase` (例如: `startKeywordTimestamp`)
     *   私有成員變數: `m_` 前綴 (例如: `m_actorManager`)
 *   **資源管理**: 優先使用智慧指標 (`std::unique_ptr`, `std::shared_ptr`)，避免手動 `delete`。
-*   **Qt 規範**: 使用信號與槽 (Signals and Slots) 進行非同步通訊，確保 UI 不阻塞。
+*   **執行緒規範**: 長時間任務以背景執行緒處理，避免阻塞 GUI。
 
 ### 3.2 功能需求規範
 *   **輸入控制**:
@@ -42,9 +66,9 @@
     *   編碼: H.264 (優先使用 `h264_nvenc`)
     *   解析度: 固定 1920x1080
 
-## 4. 系統架構 (Architecture)
+## 5. 系統架構 (Architecture)
 
-### 4.1 資料結構 - `actors.json`
+### 5.1 資料結構 - `actors.json`
 ```json
 {
   "actors": [
@@ -61,14 +85,14 @@
 }
 ```
 
-### 4.2 處理流程 (Pipeline)
+### 5.2 處理流程 (Pipeline)
 1.  **音訊提取**: `ffmpeg -i main.mp4 -vn -acodec pcm_s16le -ar 16000 temp.wav`
 2.  **語音轉文字**: `whisper.cpp` 分析時間戳。
 3.  **靜音偵測**: `ffmpeg -i main.mp4 -af "silencedetect=noise=-40dB:d=0.2" -f null -`
 4.  **指令構建**: `CommandBuilder` 生成 `filter_complex`。
-5.  **渲染輸出**: `QProcess` 執行 FFmpeg。
+5.  **渲染輸出**: `CreateProcessW` 執行 FFmpeg。
 
-## 5. FFmpeg 指令範本
+## 6. FFmpeg 指令範本
 
 ```bash
 ffmpeg -y \
@@ -91,7 +115,7 @@ ffmpeg -y \
 "OUTPUT.mp4"
 ```
 
-## 6. 開發時程 (Roadmap)
+## 7. 開發時程 (Roadmap)
 *   **Phase 1**: 核心邏輯驗證 (Console App, Whisper.cpp 整合, Log 解析)。
 *   **Phase 2**: 媒體處理實作 (CommandBuilder, NVENC 檢測)。
 *   **Phase 3**: GUI 與設定檔整合 (Qt 6 UI, ActorManager)。
