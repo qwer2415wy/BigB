@@ -8,7 +8,9 @@ enum class AssetPlacement {
     BEFORE_PREVIEW,     // 預告前
     BEFORE_MAIN_FEATURE,// 正片前 (如果有預告則是兩者之間)
     AFTER_MAIN,         // 結尾
-    ALWAYS_ON_TOP       // 全局疊加 (如 Bar)
+    ALWAYS_ON_TOP,      // 全局疊加 (如 Bar)
+    DURING_PREVIEW,     // 預告期間疊加
+    DURING_MAIN         // 正片期間疊加
 };
 
 enum class AssetType {

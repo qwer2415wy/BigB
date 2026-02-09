@@ -27,6 +27,7 @@ private:
     char m_previewPathBuf[256] = "";
     char m_mainPathBuf[256] = "";
     char m_outputPathBuf[256] = ""; 
+    char m_fontSearchBuf[128] = "";
     
     // Actor State
     ActorManager m_actorMgr;

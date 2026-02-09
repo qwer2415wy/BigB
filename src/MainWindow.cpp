@@ -508,12 +508,26 @@ void MainWindow::Render() {
                     if (ImGui::InputTextMultiline("Text Content", txtB, 512, ImVec2(0, 60))) asset.text = txtB;
                     
                     if (ImGui::BeginCombo("Select Font", asset.path.empty() ? "Select font..." : fs::path(asset.path).filename().string().c_str())) {
-                        for (const auto& font : m_systemFonts) {
-                            bool isSelected = (asset.path == font.path);
-                            if (ImGui::Selectable(font.name.c_str(), isSelected)) {
-                                asset.path = font.path;
+                        ImGui::InputTextWithHint("##FontSearch", "Search font...", m_fontSearchBuf, sizeof(m_fontSearchBuf));
+                        ImGui::Separator();
+                        std::string searchStr = m_fontSearchBuf;
+                        std::transform(searchStr.begin(), searchStr.end(), searchStr.begin(), ::tolower);
+
+                        if (ImGui::BeginChild("FontList", ImVec2(0, 200))) {
+                            for (const auto& font : m_systemFonts) {
+                                std::string fontNameLower = font.name;
+                                std::transform(fontNameLower.begin(), fontNameLower.end(), fontNameLower.begin(), ::tolower);
+                                
+                                if (!searchStr.empty() && fontNameLower.find(searchStr) == std::string::npos)
+                                    continue;
+
+                                bool isSelected = (asset.path == font.path);
+                                if (ImGui::Selectable(font.name.c_str(), isSelected)) {
+                                    asset.path = font.path;
+                                }
+                                if (isSelected) ImGui::SetItemDefaultFocus();
                             }
-                            if (isSelected) ImGui::SetItemDefaultFocus();
+                            ImGui::EndChild();
                         }
                         ImGui::EndCombo();
                     }
@@ -530,7 +544,7 @@ void MainWindow::Render() {
 
                                         
 
-                                        const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top" };
+                                        const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top", "During Preview", "During Main Feature" };
 
                                         int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
 

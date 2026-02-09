@@ -106,22 +106,68 @@ std::string CommandBuilder::build() const {
     addSeqAsset(AssetPlacement::BEFORE_PREVIEW);
 
     if (idxPreview != -1) {
-        std::string v = "pvv", a = "pva";
+        std::string v = "pvv_base", a = "pva";
         cmd << "[" << idxPreview << ":v]trim=start=" << formatTime(m_previewTrim.start) << ":end=" << formatTime(m_previewTrim.end) << ",setpts=PTS-STARTPTS,"
             << "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[" << v << "];";
         cmd << "[" << idxPreview << ":a]atrim=start=" << formatTime(m_previewTrim.start) << ":end=" << formatTime(m_previewTrim.end) << ",asetpts=PTS-STARTPTS,"
             << "aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[" << a << "];";
-        pads.push_back({v, a});
+        
+        // Apply overlays during preview
+        std::string curV = v;
+        int pTopIdx = 0;
+        for (size_t i = 0; i < m_assets.size(); ++i) {
+            const auto& asset = m_assets[i];
+            if (!asset.enabled || asset.placement != AssetPlacement::DURING_PREVIEW) continue;
+            
+            std::string nextV = "pv_ov" + std::to_string(pTopIdx++);
+            if (asset.type == AssetType::MEDIA) {
+                if (assetIndices[i] == -1) continue;
+                bool isImg = (asset.path.find(".png") != std::string::npos || asset.path.find(".jpg") != std::string::npos);
+                std::string ovsrc = "pv_ovs" + std::to_string(pTopIdx);
+                cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
+                cmd << "[" << curV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2";
+                if (!isImg) cmd << ":shortest=1";
+                cmd << "[" << nextV << "];";
+            } else {
+                cmd << "[" << curV << "]drawtext=text='" << asset.text << "':fontfile='" << san(asset.path) << "':fontsize=" << asset.fontSize 
+                    << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
+            }
+            curV = nextV;
+        }
+        pads.push_back({curV, a});
     }
 
     addSeqAsset(AssetPlacement::BEFORE_MAIN_FEATURE);
 
-    std::string mvv = "mvv", mva = "mva";
+    std::string mvv_base = "mvv_base", mva = "mva";
     cmd << "[" << idxMain << ":v]trim=start=" << formatTime(m_mainTrim.start) << ":end=" << formatTime(m_mainTrim.end) << ",setpts=PTS-STARTPTS,"
-        << "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[" << mvv << "];";
+        << "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[" << mvv_base << "];";
     cmd << "[" << idxMain << ":a]atrim=start=" << formatTime(m_mainTrim.start) << ":end=" << formatTime(m_mainTrim.end) << ",asetpts=PTS-STARTPTS,"
         << "aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[" << mva << "];";
-    pads.push_back({mvv, mva});
+
+    // Apply overlays during main feature
+    std::string curMV = mvv_base;
+    int mTopIdx = 0;
+    for (size_t i = 0; i < m_assets.size(); ++i) {
+        const auto& asset = m_assets[i];
+        if (!asset.enabled || asset.placement != AssetPlacement::DURING_MAIN) continue;
+
+        std::string nextV = "mv_ov" + std::to_string(mTopIdx++);
+        if (asset.type == AssetType::MEDIA) {
+            if (assetIndices[i] == -1) continue;
+            bool isImg = (asset.path.find(".png") != std::string::npos || asset.path.find(".jpg") != std::string::npos);
+            std::string ovsrc = "mv_ovs" + std::to_string(mTopIdx);
+            cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
+            cmd << "[" << curMV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2";
+            if (!isImg) cmd << ":shortest=1";
+            cmd << "[" << nextV << "];";
+        } else {
+            cmd << "[" << curMV << "]drawtext=text='" << asset.text << "':fontfile='" << san(asset.path) << "':fontsize=" << asset.fontSize 
+                << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
+        }
+        curMV = nextV;
+    }
+    pads.push_back({curMV, mva});
 
     addSeqAsset(AssetPlacement::AFTER_MAIN);
 
