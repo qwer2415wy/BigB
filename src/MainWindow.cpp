@@ -97,6 +97,13 @@ std::wstring ToWide(const std::string& utf8) {
     return std::wstring(wbuf.data());
 }
 
+static std::string getAppRelativePath(const std::string& fileName) {
+    wchar_t buffer[MAX_PATH];
+    GetModuleFileNameW(NULL, buffer, MAX_PATH);
+    fs::path exePath(buffer);
+    return (exePath.parent_path() / fileName).string();
+}
+
 // Helper to convert ANSI (System Codepage) to UTF-8
 std::string MainWindow::ToUtf8(const std::string& str) {
     if (str.empty()) return "";
@@ -154,10 +161,15 @@ void MainWindow::log(const std::string& msg) {
 // Helper to execute UTF-8 commands on Windows using CreateProcessW
 int MainWindow::runSystemCommand(const std::string& utf8Cmd) {
     log("Executing: " + utf8Cmd);
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8Cmd.c_str(), -1, NULL, 0);
+    
+    // Redirect stderr to a temp file to capture errors
+    std::string errFile = getAppRelativePath("ffmpeg_error.log");
+    std::string fullCmdStr = utf8Cmd + " 2> \"" + errFile + "\"";
+
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, fullCmdStr.c_str(), -1, NULL, 0);
     if (wlen <= 0) return -1;
     std::vector<wchar_t> wbuf(wlen);
-    MultiByteToWideChar(CP_UTF8, 0, utf8Cmd.c_str(), -1, wbuf.data(), wlen);
+    MultiByteToWideChar(CP_UTF8, 0, fullCmdStr.c_str(), -1, wbuf.data(), wlen);
     
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -175,6 +187,14 @@ int MainWindow::runSystemCommand(const std::string& utf8Cmd) {
         GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
+        
+        if (exitCode != 0) {
+            std::ifstream f(errFile);
+            if (f.is_open()) {
+                std::stringstream ss; ss << f.rdbuf();
+                log("Command failed with error:\n" + ss.str());
+            }
+        }
         return (int)exitCode;
     }
     return -1;

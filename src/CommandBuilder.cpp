@@ -16,6 +16,17 @@ static std::string san(const std::string& path) {
     std::string p = path; for (char& c : p) if (c == '\\') c = '/'; return p;
 }
 
+static std::string sanDrawText(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '\\') out += "\\\\";
+        else if (c == ':') out += "\\:";
+        else if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    return out;
+}
+
 std::string CommandBuilder::formatTime(double s) const {
     if (s < 0) s = 0;
     std::ostringstream oss; oss << std::fixed << std::setprecision(3) << s; return oss.str();
@@ -92,7 +103,7 @@ std::string CommandBuilder::build() const {
                 // TEXT Asset
                 std::string bgV = "tbg" + std::to_string(i);
                 cmd << "color=c=black:s=1920x1080:r=30:d=3[" << bgV << "];";
-                cmd << "[" << bgV << "]drawtext=text='" << a.text << "':fontfile='" << san(a.path) << "':fontsize=" << a.fontSize 
+                cmd << "[" << bgV << "]drawtext=text='" << sanDrawText(a.text) << "':fontfile='" << sanDrawText(a.path) << "':fontsize=" << a.fontSize 
                     << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2";
                 if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
                 if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
@@ -129,7 +140,7 @@ std::string CommandBuilder::build() const {
                 if (!isImg) cmd << ":shortest=1";
                 cmd << "[" << nextV << "];";
             } else {
-                cmd << "[" << curV << "]drawtext=text='" << asset.text << "':fontfile='" << san(asset.path) << "':fontsize=" << asset.fontSize 
+                cmd << "[" << curV << "]drawtext=text='" << sanDrawText(asset.text) << "':fontfile='" << sanDrawText(asset.path) << "':fontsize=" << asset.fontSize 
                     << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
             }
             curV = nextV;
@@ -162,7 +173,7 @@ std::string CommandBuilder::build() const {
             if (!isImg) cmd << ":shortest=1";
             cmd << "[" << nextV << "];";
         } else {
-            cmd << "[" << curMV << "]drawtext=text='" << asset.text << "':fontfile='" << san(asset.path) << "':fontsize=" << asset.fontSize 
+            cmd << "[" << curMV << "]drawtext=text='" << sanDrawText(asset.text) << "':fontfile='" << sanDrawText(asset.path) << "':fontsize=" << asset.fontSize 
                 << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
         }
         curMV = nextV;
@@ -192,7 +203,7 @@ std::string CommandBuilder::build() const {
             cmd << "[" << nextV << "];";
         } else {
             // TEXT always on top
-            cmd << "[" << finV << "]drawtext=text='" << a.text << "':fontfile='" << san(a.path) << "':fontsize=" << a.fontSize 
+            cmd << "[" << finV << "]drawtext=text='" << sanDrawText(a.text) << "':fontfile='" << sanDrawText(a.path) << "':fontsize=" << a.fontSize 
                 << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2[" << nextV << "];";
         }
         finV = nextV; topIdx++;
