@@ -389,12 +389,25 @@ void MainWindow::Render() {
     ImGui::EndChild();
 
     if (m_showActorEditor) {
-        if (m_focusActorEditor) { ImGui::SetNextWindowFocus(); m_focusActorEditor = false; }
-        ImGui::Begin("Actor Asset Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
         static int editingIdx = -1;
+        if (m_focusActorEditor) { 
+            ImGui::SetNextWindowFocus(); 
+            m_focusActorEditor = false; 
+            if (editingIdx == -1 && !actors.empty()) editingIdx = 0;
+        }
+        ImGui::Begin("Actor Asset Manager", &m_showActorEditor, ImGuiWindowFlags_AlwaysAutoResize);
+        
         if (ImGui::BeginChild("ActorList", ImVec2(150, 300), true)) {
             for (int i = 0; i < (int)actors.size(); i++) {
                 if (ImGui::Selectable(actors[i].name.c_str(), editingIdx == i)) { editingIdx = i; m_assetEditIdx = -1; }
+            }
+            ImGui::Separator();
+            if (ImGui::Button("Add Actor", ImVec2(-1, 0))) {
+                ActorConfig na;
+                na.name = "New Actor";
+                m_actorMgr.addActor(na);
+                editingIdx = (int)actors.size() - 1;
+                m_assetEditIdx = -1;
             }
             ImGui::EndChild();
         }
