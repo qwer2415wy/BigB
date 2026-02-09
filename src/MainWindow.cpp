@@ -597,16 +597,48 @@ void MainWindow::Render() {
                 }
 
                 ImGui::Separator();
-                const char* items[] = { "預告前 (獨立)", "正片前 (獨立)", "結尾 (獨立)", "全局疊加 (Bar)", "僅預告期間疊加", "僅正片期間疊加", "客製化時間 (僅正片)" };
-                int current = (int)asset.placement; 
-                if (ImGui::Combo("出現位置", &current, items, IM_ARRAYSIZE(items))) {
-                    asset.placement = (AssetPlacement)current;
-                    // Reset times if not custom to avoid accidental cropping
+                
+                bool isText = (asset.type == AssetType::TEXT);
+                const char* itemsFull[] = { "預告前 (獨立)", "正片前 (獨立)", "結尾 (獨立)", "全局疊加 (Bar)", "僅預告期間疊加", "僅正片期間疊加", "客製化時間 (僅正片)" };
+                const char* itemsText[] = { "全局疊加 (Bar)", "僅預告期間疊加", "僅正片期間疊加", "客製化時間 (僅正片)" };
+                
+                int current = (int)asset.placement;
+                bool changed = false;
+
+                if (isText) {
+                    // Map placement to 0-3 index for the UI combo
+                    int textIdx = 0;
+                    if (current == (int)AssetPlacement::ALWAYS_ON_TOP) textIdx = 0;
+                    else if (current == (int)AssetPlacement::DURING_PREVIEW) textIdx = 1;
+                    else if (current == (int)AssetPlacement::DURING_MAIN) textIdx = 2;
+                    else if (current == (int)AssetPlacement::CUSTOM) textIdx = 3;
+                    else {
+                        // If it was a forbidden type, default to ALWAYS_ON_TOP
+                        asset.placement = AssetPlacement::ALWAYS_ON_TOP;
+                        textIdx = 0;
+                    }
+
+                    if (ImGui::Combo("出現位置", &textIdx, itemsText, IM_ARRAYSIZE(itemsText))) {
+                        if (textIdx == 0) asset.placement = AssetPlacement::ALWAYS_ON_TOP;
+                        else if (textIdx == 1) asset.placement = AssetPlacement::DURING_PREVIEW;
+                        else if (textIdx == 2) asset.placement = AssetPlacement::DURING_MAIN;
+                        else if (textIdx == 3) asset.placement = AssetPlacement::CUSTOM;
+                        changed = true;
+                    }
+                } else {
+                    if (ImGui::Combo("出現位置", &current, itemsFull, IM_ARRAYSIZE(itemsFull))) {
+                        asset.placement = (AssetPlacement)current;
+                        changed = true;
+                    }
+                }
+
+                if (changed) {
+                    // Reset times if not custom
                     if (asset.placement != AssetPlacement::CUSTOM) {
                         asset.startTime = -1.0f;
                         asset.endTime = -1.0f;
                     } else if (asset.startTime < 0) {
-                        asset.startTime = 0.0f; // Default start for custom
+                        asset.startTime = 0.0f;
                     }
                 }
 
