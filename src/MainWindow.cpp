@@ -300,50 +300,15 @@ void MainWindow::runProcessingPipeline() {
 
             
 
-                        double tS = 0.0;
-
-                        if (globalKwStart > 0.1) {
-
-                            // Keyword found: Start right after the keyword segment ends
-
-                            tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
-
-                            if (tS <= 0.0 || tS > (globalKwStart + 2.0)) tS = globalKwStart; 
-
-                        } else {
-
-                            // Fallback: Aggressively skip sounds that look like a countdown (3-2-1)
-
-                            // We seek the 4th significant sound burst
-
-                            double p = 0.0;
-
-                            for (int i = 0; i < 4; i++) {
-
-                                double nextP = sd.getFirstNonSilentPointAfter(p + (p == 0.0 ? 0.0 : 0.4));
-
-                                if (nextP > 0.0 && nextP < HEAD_SIZE) p = nextP;
-
-                                else break;
-
-                            }
-
-                            tS = p;
-
-                            
-
-                            // If still too early (e.g. noise at 0.1s), push it a bit
-
-                            if (tS < 0.5) {
-
-                                double pExtra = sd.getFirstNonSilentPointAfter(tS + 0.5);
-
-                                if (pExtra > 0.0 && pExtra < HEAD_SIZE) tS = pExtra;
-
-                            }
-
-                        }
-
+                                    double tS = 0.0;
+                                    if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
+                                        tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
+                                    } else {
+                                        double p1 = sd.getFirstNonSilentPointAfter(0.0);
+                                        double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
+                                        double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
+                                        tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
+                                    }
             
             const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
