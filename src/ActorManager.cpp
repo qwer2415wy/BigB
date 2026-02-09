@@ -17,7 +17,8 @@ static std::string getAppRelativePath(const std::string& fileName) {
 
 // Serialization helpers
 void to_json(json& j, const AssetConfig& a) {
-    j = json{{"name", a.name}, {"path", a.path}, {"placement", (int)a.placement}, 
+    j = json{{"name", a.name}, {"path", a.path}, {"text", a.text}, {"fontSize", a.fontSize},
+             {"type", (int)a.type}, {"placement", (int)a.placement}, 
              {"x", a.x}, {"y", a.y}, {"fadeIn", a.fadeIn}, {"fadeOut", a.fadeOut}, 
              {"overlapNext", a.overlapNext}, {"enabled", a.enabled}, 
              {"width", a.width}, {"height", a.height},
@@ -27,6 +28,9 @@ void to_json(json& j, const AssetConfig& a) {
 void from_json(const json& j, AssetConfig& a) {
     j.at("name").get_to(a.name);
     j.at("path").get_to(a.path);
+    if (j.contains("text")) j.at("text").get_to(a.text);
+    if (j.contains("fontSize")) j.at("fontSize").get_to(a.fontSize);
+    if (j.contains("type")) a.type = (AssetType)j.at("type").get<int>();
     a.placement = (AssetPlacement)j.at("placement").get<int>();
     j.at("x").get_to(a.x);
     j.at("y").get_to(a.y);

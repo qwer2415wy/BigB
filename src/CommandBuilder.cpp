@@ -47,12 +47,14 @@ std::string CommandBuilder::build() const {
     idxMain = cur++;
 
     for (const auto& a : m_assets) {
-        if (a.enabled && !a.path.empty()) {
+        if (a.enabled && a.type == AssetType::MEDIA && !a.path.empty()) {
             bool isImg = (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos);
             if (isImg && a.placement != AssetPlacement::ALWAYS_ON_TOP) cmd << "-loop 1 -t 3 ";
             cmd << "-i \"" << san(a.path) << "\" ";
             assetIndices.push_back(cur++);
-        } else assetIndices.push_back(-1);
+        } else {
+            assetIndices.push_back(-1);
+        }
     }
 
     cmd << "-filter_complex \"";
@@ -63,29 +65,39 @@ std::string CommandBuilder::build() const {
     auto addSeqAsset = [&](AssetPlacement p) {
         for (size_t i = 0; i < m_assets.size(); ++i) {
             const auto& a = m_assets[i];
-            if (!a.enabled || a.placement != p || assetIndices[i] == -1) continue;
+            if (!a.enabled || a.placement != p) continue;
+            if (a.type == AssetType::MEDIA && assetIndices[i] == -1) continue;
+
             std::string v = "v_as" + std::to_string(i), aOut = "a_as" + std::to_string(i);
             
-            // Positioning Fix: Use overlay on a black canvas instead of padding.
-            // This ensures Y-axis shifts work even for 1080p-high assets.
-            std::string scaledV = "sv" + std::to_string(i);
-            std::string bgV = "bgv" + std::to_string(i);
-            
-            cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1[" << scaledV << "];";
-            cmd << "color=c=black:s=1920x1080:r=30[" << bgV << "];";
-            cmd << "[" << bgV << "][" << scaledV << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2:shortest=1";
-            
-            if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
-            if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
-            cmd << "[" << v << "];";
+            if (a.type == AssetType::MEDIA) {
+                std::string scaledV = "sv" + std::to_string(i);
+                std::string bgV = "bgv" + std::to_string(i);
+                cmd << "[" << assetIndices[i] << ":v]scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1[" << scaledV << "];";
+                cmd << "color=c=black:s=1920x1080:r=30[" << bgV << "];";
+                cmd << "[" << bgV << "][" << scaledV << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2:shortest=1";
+                if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
+                if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
+                cmd << "[" << v << "];";
 
-            if (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos) {
-                cmd << "anullsrc=r=48000:cl=stereo:d=3[" << aOut << "];"; 
+                if (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos) {
+                    cmd << "anullsrc=r=48000:cl=stereo:d=3[" << aOut << "];"; 
+                } else {
+                    cmd << "[" << assetIndices[i] << ":a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo";
+                    if (a.fadeIn > 0.01f) cmd << ",afade=t=in:st=0:d=" << a.fadeIn;
+                    if (a.fadeOut > 0.01f) cmd << ",afade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
+                    cmd << "[" << aOut << "];";
+                }
             } else {
-                cmd << "[" << assetIndices[i] << ":a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo";
-                if (a.fadeIn > 0.01f) cmd << ",afade=t=in:st=0:d=" << a.fadeIn;
-                if (a.fadeOut > 0.01f) cmd << ",afade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
-                cmd << "[" << aOut << "];";
+                // TEXT Asset
+                std::string bgV = "tbg" + std::to_string(i);
+                cmd << "color=c=black:s=1920x1080:r=30:d=3[" << bgV << "];";
+                cmd << "[" << bgV << "]drawtext=text='" << a.text << "':fontfile='" << san(a.path) << "':fontsize=" << a.fontSize 
+                    << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2";
+                if (a.fadeIn > 0.01f) cmd << ",fade=t=in:st=0:d=" << a.fadeIn;
+                if (a.fadeOut > 0.01f) cmd << ",fade=t=out:st=" << (3.0f - a.fadeOut) << ":d=" << a.fadeOut;
+                cmd << "[" << v << "];";
+                cmd << "anullsrc=r=48000:cl=stereo:d=3[" << aOut << "];";
             }
             pads.push_back({v, aOut});
         }
@@ -121,20 +133,23 @@ std::string CommandBuilder::build() const {
     int topIdx = 0;
     for (size_t i = 0; i < m_assets.size(); ++i) {
         const auto& a = m_assets[i];
-        if (a.enabled && a.placement == AssetPlacement::ALWAYS_ON_TOP && assetIndices[i] != -1) {
-            std::string nextV = "topv" + std::to_string(topIdx);
-            // Prepare overlay source: ensure it has correct SAR and scale if needed, but here we just pass it through
-            // We use 'shortest=1' only if it's a video. For images, we want it to stay.
+        if (!a.enabled || a.placement != AssetPlacement::ALWAYS_ON_TOP) continue;
+
+        std::string nextV = "topv" + std::to_string(topIdx);
+        if (a.type == AssetType::MEDIA) {
+            if (assetIndices[i] == -1) continue;
             bool isImg = (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos);
             std::string ovsrc = "ovsrc" + std::to_string(topIdx);
-            
             cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
             cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2";
             if (!isImg) cmd << ":shortest=1";
             cmd << "[" << nextV << "];";
-            
-            finV = nextV; topIdx++;
+        } else {
+            // TEXT always on top
+            cmd << "[" << finV << "]drawtext=text='" << a.text << "':fontfile='" << san(a.path) << "':fontsize=" << a.fontSize 
+                << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2[" << nextV << "];";
         }
+        finV = nextV; topIdx++;
     }
 
     cmd << "[conA]loudnorm=I=-16[afin]\" ";

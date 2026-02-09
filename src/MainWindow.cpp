@@ -423,7 +423,8 @@ void MainWindow::Render() {
                 ImGui::Checkbox("##en", &asset.enabled); ImGui::SameLine();
                 if (ImGui::Button("Edit")) m_assetEditIdx = i; ImGui::SameLine();
                 if (ImGui::Button("X")) { a.assets.erase(a.assets.begin() + i); m_assetEditIdx = -1; }
-                ImGui::SameLine(); ImGui::Text("%s", asset.name.c_str());
+                ImGui::SameLine(); 
+                ImGui::Text("[%s] %s", (asset.type == AssetType::TEXT ? "T" : "M"), asset.name.c_str());
                 ImGui::PopID();
             }
             if (ImGui::Button("Add New Asset")) { AssetConfig na; na.name = "New"; a.assets.push_back(na); m_assetEditIdx = (int)a.assets.size()-1; }
@@ -437,48 +438,67 @@ void MainWindow::Render() {
                 ImGui::Begin("Edit Asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
                 
                 char abB[128]; strncpy(abB, asset.name.c_str(), 127); if (ImGui::InputText("Name", abB, 128)) asset.name = abB;
-                char apB[256]; strncpy(apB, asset.path.c_str(), 255); if (ImGui::InputText("Path", apB, 256)) asset.path = apB;
-                ImGui::SameLine(); 
-                if (ImGui::Button("B")) { 
-                    std::string p = browseForFile("*.mp4;*.mov;*.png;*.jpg\0"); 
-                    if(!p.empty()) {
-                        asset.path = p;
-                        asset.width = -1; // Loading
-                        
-                        // 1. Image Check (Windows UTF-8 compatible)
-                        bool imgSuccess = false;
-                        std::wstring wp = ToWide(p);
-                        FILE* f = _wfopen(wp.c_str(), L"rb");
-                        if (f) {
-                            int iw, ih, ic;
-                            if (stbi_info_from_file(f, &iw, &ih, &ic)) {
-                                asset.width = iw; asset.height = ih;
-                                imgSuccess = true;
+                
+                const char* typeItems[] = { "Media (Video/Img)", "Text (Bar/Title)" };
+                int typeInt = (int)asset.type;
+                if (ImGui::Combo("Asset Type", &typeInt, typeItems, IM_ARRAYSIZE(typeItems))) {
+                    asset.type = (AssetType)typeInt;
+                }
+
+                if (asset.type == AssetType::MEDIA) {
+                    char apB[256]; strncpy(apB, asset.path.c_str(), 255); if (ImGui::InputText("Path", apB, 256)) asset.path = apB;
+                    ImGui::SameLine(); 
+                    if (ImGui::Button("B")) { 
+                        std::string p = browseForFile("*.mp4;*.mov;*.png;*.jpg\0"); 
+                        if(!p.empty()) {
+                            asset.path = p;
+                            asset.width = -1; // Loading
+                            
+                            // 1. Image Check (Windows UTF-8 compatible)
+                            bool imgSuccess = false;
+                            std::wstring wp = ToWide(p);
+                            FILE* f = _wfopen(wp.c_str(), L"rb");
+                            if (f) {
+                                int iw, ih, ic;
+                                if (stbi_info_from_file(f, &iw, &ih, &ic)) {
+                                    asset.width = iw; asset.height = ih;
+                                    imgSuccess = true;
+                                }
+                                fclose(f);
                             }
-                            fclose(f);
+
+                            if (!imgSuccess) {
+                                // 2. Video Check (Media Foundation)
+                                std::thread([p, &asset, this]() {
+                                    int w = 0, h = 0, rot = 0;
+                                    if (ProbeVideoDimensionsMF(ToWide(p), w, h, rot)) {
+                                        if (rot == 90 || rot == 270) std::swap(w, h);
+                                        asset.width = w;
+                                        asset.height = h;
+                                    } else {
+                                        asset.width = 0; // Failure flag
+                                        log("Failed to detect dimensions for: " + p);
+                                    }
+                                }).detach();
+                            }
                         }
-
-                                                if (!imgSuccess) {
-
-                                                    // 2. Video Check (Media Foundation)
-
-                                                    std::thread([p, &asset, this]() {
-                                                        int w = 0, h = 0, rot = 0;
-                                                        if (ProbeVideoDimensionsMF(ToWide(p), w, h, rot)) {
-                                                            if (rot == 90 || rot == 270) std::swap(w, h);
-                                                            asset.width = w;
-                                                            asset.height = h;
-                                                        } else {
-                                                            asset.width = 0; // Failure flag
-                                                            log("Failed to detect dimensions for: " + p);
-                                                        }
-                                                    }).detach();
-
-                                                }
-
-                                            }
-
-                                        }
+                    }
+                } else {
+                    char txtB[512]; strncpy(txtB, asset.text.c_str(), 511);
+                    if (ImGui::InputTextMultiline("Text Content", txtB, 512, ImVec2(0, 60))) asset.text = txtB;
+                    
+                    char fptB[256]; strncpy(fptB, asset.path.c_str(), 255);
+                    if (ImGui::InputText("Font Path", fptB, 256)) asset.path = fptB;
+                    ImGui::SameLine();
+                    if (ImGui::Button("B##font")) {
+                        std::string p = browseForFile("*.ttf;*.otf\0");
+                        if (!p.empty()) asset.path = p;
+                    }
+                    ImGui::DragInt("Font Size", &asset.fontSize, 1, 10, 500);
+                    // For text assets, we don't strictly need real width/height for placement 
+                    // since we'll use drawtext, but we can set defaults.
+                    if (asset.width <= 0) { asset.width = 1920; asset.height = 100; }
+                }
 
                                         
 

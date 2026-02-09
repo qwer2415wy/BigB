@@ -11,9 +11,17 @@ enum class AssetPlacement {
     ALWAYS_ON_TOP       // 全局疊加 (如 Bar)
 };
 
+enum class AssetType {
+    MEDIA,
+    TEXT
+};
+
 struct AssetConfig {
     std::string name;
-    std::string path;
+    std::string path; // For MEDIA: file path; For TEXT: font path
+    std::string text; // For TEXT
+    int fontSize = 60;
+    AssetType type = AssetType::MEDIA;
     AssetPlacement placement = AssetPlacement::BEFORE_MAIN_FEATURE;
     int x = 0;
     int y = 0;
