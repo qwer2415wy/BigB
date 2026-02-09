@@ -162,15 +162,14 @@ void MainWindow::log(const std::string& msg) {
 int MainWindow::runSystemCommand(const std::string& utf8Cmd) {
     log("Executing: " + utf8Cmd);
     
-    // Redirect stderr to a temp file to capture errors
-    std::string errFile = getAppRelativePath("ffmpeg_error.log");
-    std::string fullCmdStr = utf8Cmd + " 2> \"" + errFile + "\"";
+    bool hasRedirection = (utf8Cmd.find('>') != std::string::npos);
+    std::wstring fullCmd;
+    if (hasRedirection) {
+        fullCmd = L"cmd.exe /c " + ToWide(utf8Cmd);
+    } else {
+        fullCmd = ToWide(utf8Cmd);
+    }
 
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, fullCmdStr.c_str(), -1, NULL, 0);
-    if (wlen <= 0) return -1;
-    std::vector<wchar_t> wbuf(wlen);
-    MultiByteToWideChar(CP_UTF8, 0, fullCmdStr.c_str(), -1, wbuf.data(), wlen);
-    
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -179,22 +178,12 @@ int MainWindow::runSystemCommand(const std::string& utf8Cmd) {
     si.wShowWindow = SW_HIDE;
     ZeroMemory(&pi, sizeof(pi));
     
-    std::wstring fullCmd = L"cmd.exe /c \"" + std::wstring(wbuf.data()) + L"\"";
-    
     if (CreateProcessW(NULL, (LPWSTR)fullCmd.c_str(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD exitCode = 0;
         GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        
-        if (exitCode != 0) {
-            std::ifstream f(errFile);
-            if (f.is_open()) {
-                std::stringstream ss; ss << f.rdbuf();
-                log("Command failed with error:\n" + ss.str());
-            }
-        }
         return (int)exitCode;
     }
     return -1;
@@ -261,20 +250,35 @@ void MainWindow::runProcessingPipeline() {
             runSystemCommand(whisperCmd);
             m_progress = progressStart + 0.25f;
 
-            std::string silenceLog = audioWav + ".silence.txt";
-            std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
-                                     "-af \"aselect='lt(t,10.0)+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-45dB:d=0.1\" "
-                                     "-f null - 2> \"" + silenceLog + "\"";
-            runSystemCommand(silenceCmd);
-            m_progress = progressStart + 0.35f;
+                        std::string silenceLog = audioWav + ".silence.txt";
 
-            TranscriptionAnalyzer analyzer;
-            std::ifstream jf(ToWide(whisperJson).c_str());
-            if (jf.is_open()) { std::stringstream ss; ss << jf.rdbuf(); analyzer.parseJson(ss.str()); jf.close(); }
+                        std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
 
-            SilenceDetector sd;
-            std::ifstream sf(ToWide(silenceLog).c_str());
-            if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
+                                                 "-af \"silencedetect=n=-40dB:d=0.1\" "
+
+                                                 "-f null - 2> \"" + silenceLog + "\"";
+
+                        runSystemCommand(silenceCmd);
+
+                        m_progress = progressStart + 0.35f;
+
+            
+
+                        TranscriptionAnalyzer analyzer;
+
+                        std::ifstream jf(ToWide(whisperJson).c_str());
+
+                        if (jf.is_open()) { std::stringstream ss; ss << jf.rdbuf(); analyzer.parseJson(ss.str()); jf.close(); }
+
+            
+
+                        SilenceDetector sd;
+
+                        std::ifstream sf(ToWide(silenceLog).c_str());
+
+                        if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
+
+            
 
                         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
 
@@ -300,25 +304,45 @@ void MainWindow::runProcessingPipeline() {
 
             
 
-                                                double tS = 0.0;
-                                                double p1 = sd.getFirstNonSilentPointAfter(0.0);
-                                                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.4);
-                                                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.4);
-                                                
-                                                log(label + " Sound Points: p1=" + std::to_string(p1) + ", p2=" + std::to_string(p2) + ", p3=" + std::to_string(p3) + ", KwStart=" + std::to_string(globalKwStart));
-                                    
-                                                if (globalKwStart > 0.1 && globalKwStart < HEAD_SIZE) {
-                                                    tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
-                                                    if (tS <= 0.0) tS = globalKwStart;
-                                                } else {
-                                                    // Better fallback: strictly try to get to p3 if possible, else p2, else p1
-                                                    if (p3 > 0.0 && p3 < HEAD_SIZE) tS = p3;
-                                                    else if (p2 > 0.0 && p2 < HEAD_SIZE) tS = p2;
-                                                    else tS = p1;
-                                                }
-                                                
-                                                // Final safety: If tS is still way too early (like 0.4s), it's likely noise or the very first countdown digit
-                                                if (tS > 0.0 && tS < 0.5 && p2 > 0.5) tS = p2;
+                        double tS = 0.0;
+
+                        double p1 = sd.getFirstNonSilentPointAfter(0.0);
+
+                        double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
+
+                        double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
+
+                        
+
+                        log(label + " Sound Points: p1=" + std::to_string(p1) + ", p2=" + std::to_string(p2) + ", p3=" + std::to_string(p3) + ", KwStart=" + std::to_string(globalKwStart));
+
+            
+
+                        if (globalKwStart > 0.1 && globalKwStart < HEAD_SIZE) {
+
+                            tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
+
+                            if (tS <= 0.0) tS = globalKwStart;
+
+                        } else {
+
+                            // If detection failed (p1,p2,p3 are too regular), use a safer 3.5s skip
+
+                            if (p1 == 0.0 && p2 == 0.2 && p3 == 0.4) {
+
+                                tS = (duration > 5.0) ? 3.5 : 0.0;
+
+                                log(label + " detection failed, using default 3.5s skip.");
+
+                            } else {
+
+                                tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
+
+                            }
+
+                        }
+
+            
                                                 const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();
