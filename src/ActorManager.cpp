@@ -22,7 +22,8 @@ void to_json(json& j, const AssetConfig& a) {
              {"x", a.x}, {"y", a.y}, {"fadeIn", a.fadeIn}, {"fadeOut", a.fadeOut}, 
              {"overlapNext", a.overlapNext}, {"enabled", a.enabled}, 
              {"width", a.width}, {"height", a.height},
-             {"layer", a.layer}, {"randomInsert", a.randomInsert}};
+             {"layer", a.layer}, {"randomInsert", a.randomInsert},
+             {"startTime", a.startTime}, {"endTime", a.endTime}};
 }
 
 void from_json(const json& j, AssetConfig& a) {
@@ -42,6 +43,8 @@ void from_json(const json& j, AssetConfig& a) {
     if (j.contains("height")) j.at("height").get_to(a.height);
     if (j.contains("layer")) j.at("layer").get_to(a.layer);
     j.at("randomInsert").get_to(a.randomInsert);
+    if (j.contains("startTime")) j.at("startTime").get_to(a.startTime);
+    if (j.contains("endTime")) j.at("endTime").get_to(a.endTime);
 }
 
 void to_json(json& j, const ActorConfig& a) {

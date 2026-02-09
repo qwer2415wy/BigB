@@ -35,6 +35,8 @@ struct AssetConfig {
     bool enabled = true;
     int layer = 0;
     bool randomInsert = false;
+    float startTime = -1.0f; // Relative to segment start, -1 means always
+    float endTime = -1.0f;
 };
 
 struct ActorConfig {

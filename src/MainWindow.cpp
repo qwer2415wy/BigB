@@ -289,13 +289,26 @@ void MainWindow::runProcessingPipeline() {
             }
 
             double tS = 0.0;
-            if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
-                tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
+            if (globalKwStart > 0.1) {
+                // If keyword found, trust it. The analyzer already returns the END of the segment.
+                // We add a tiny offset to ensure we are past the speech.
+                tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
+                if (tS <= 0.0) tS = globalKwStart; // Fallback to keyword end
             } else {
+                // No keyword found: Skip countdown 3-2-1 logic
+                // We look for multiple sound bursts and try to skip the first 3 (standard 3-2-1 countdown)
                 double p1 = sd.getFirstNonSilentPointAfter(0.0);
-                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
-                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
-                tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
+                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.3);
+                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.3);
+                double p4 = sd.getFirstNonSilentPointAfter(p3 + 0.3);
+                
+                if (p4 > 0.0 && p4 < HEAD_SIZE) tS = p4;
+                else if (p3 > 0.0 && p3 < HEAD_SIZE) tS = p3;
+                else if (p2 > 0.0 && p2 < HEAD_SIZE) tS = p2;
+                else tS = p1;
+                
+                // Extra safety: if tS is very early, it's probably not the actual start of content
+                if (tS < 0.5 && p2 > 0.0) tS = p2;
             }
 
             const auto& segments = analyzer.getSegments();
@@ -562,9 +575,16 @@ void MainWindow::Render() {
                     if (asset.width <= 0) { asset.width = 1920; asset.height = 100; }
                 }
 
-                                        
+                ImGui::Separator();
+                ImGui::Text("Time Control (Relative to trimmed video):");
+                ImGui::PushItemWidth(120);
+                ImGui::DragFloat("Start (s)", &asset.startTime, 0.1f, -1.0f, 3600.0f, "%.1f");
+                ImGui::SameLine();
+                ImGui::DragFloat("End (s)", &asset.endTime, 0.1f, -1.0f, 3600.0f, "%.1f");
+                ImGui::PopItemWidth();
+                ImGui::TextDisabled("-1 means full duration.");
 
-                                        const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top", "During Preview", "During Main Feature" };
+                const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top", "During Preview", "During Main Feature" };
 
                                         int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
 

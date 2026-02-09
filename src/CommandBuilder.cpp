@@ -27,6 +27,13 @@ static std::string sanDrawText(const std::string& text) {
     return out;
 }
 
+static std::string getEnableStr(const AssetConfig& a) {
+    if (a.startTime < 0 && a.endTime < 0) return "";
+    float s = (a.startTime < 0) ? 0 : a.startTime;
+    if (a.endTime < 0) return ":enable='gt(t," + std::to_string(s) + ")'";
+    return ":enable='between(t," + std::to_string(s) + "," + std::to_string(a.endTime) + ")'";
+}
+
 std::string CommandBuilder::formatTime(double s) const {
     if (s < 0) s = 0;
     std::ostringstream oss; oss << std::fixed << std::setprecision(3) << s; return oss.str();
@@ -136,12 +143,12 @@ std::string CommandBuilder::build() const {
                 bool isImg = (asset.path.find(".png") != std::string::npos || asset.path.find(".jpg") != std::string::npos);
                 std::string ovsrc = "pv_ovs" + std::to_string(pTopIdx);
                 cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
-                cmd << "[" << curV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2";
+                cmd << "[" << curV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2" << getEnableStr(asset);
                 if (!isImg) cmd << ":shortest=1";
                 cmd << "[" << nextV << "];";
             } else {
                 cmd << "[" << curV << "]drawtext=text='" << sanDrawText(asset.text) << "':fontfile='" << sanDrawText(asset.path) << "':fontsize=" << asset.fontSize 
-                    << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
+                    << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2" << getEnableStr(asset) << "[" << nextV << "];";
             }
             curV = nextV;
         }
@@ -169,12 +176,12 @@ std::string CommandBuilder::build() const {
             bool isImg = (asset.path.find(".png") != std::string::npos || asset.path.find(".jpg") != std::string::npos);
             std::string ovsrc = "mv_ovs" + std::to_string(mTopIdx);
             cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
-            cmd << "[" << curMV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2";
+            cmd << "[" << curMV << "][" << ovsrc << "]overlay=x=" << asset.x << "-w/2:y=" << asset.y << "-h/2" << getEnableStr(asset);
             if (!isImg) cmd << ":shortest=1";
             cmd << "[" << nextV << "];";
         } else {
             cmd << "[" << curMV << "]drawtext=text='" << sanDrawText(asset.text) << "':fontfile='" << sanDrawText(asset.path) << "':fontsize=" << asset.fontSize 
-                << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2[" << nextV << "];";
+                << ":fontcolor=white:x=" << asset.x << "-text_w/2:y=" << asset.y << "-text_h/2" << getEnableStr(asset) << "[" << nextV << "];";
         }
         curMV = nextV;
     }
@@ -198,13 +205,13 @@ std::string CommandBuilder::build() const {
             bool isImg = (a.path.find(".png") != std::string::npos || a.path.find(".jpg") != std::string::npos);
             std::string ovsrc = "ovsrc" + std::to_string(topIdx);
             cmd << "[" << assetIndices[i] << ":v]setsar=1[" << ovsrc << "];";
-            cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2";
+            cmd << "[" << finV << "][" << ovsrc << "]overlay=x=" << a.x << "-w/2:y=" << a.y << "-h/2" << getEnableStr(a);
             if (!isImg) cmd << ":shortest=1";
             cmd << "[" << nextV << "];";
         } else {
             // TEXT always on top
             cmd << "[" << finV << "]drawtext=text='" << sanDrawText(a.text) << "':fontfile='" << sanDrawText(a.path) << "':fontsize=" << a.fontSize 
-                << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2[" << nextV << "];";
+                << ":fontcolor=white:x=" << a.x << "-text_w/2:y=" << a.y << "-text_h/2" << getEnableStr(a) << "[" << nextV << "];";
         }
         finV = nextV; topIdx++;
     }
