@@ -61,6 +61,7 @@ private:
     // Helper
     void log(const std::string& msg);
     void startProcessing();
+    void scanSystemFonts();
     void openFileDialog(); 
     void openSaveDialog(); // New: Save As dialog
     std::string browseForFile(const char* filter);
@@ -68,6 +69,12 @@ private:
 
     // Encoding Helper
     std::string ToUtf8(const std::string& str);
+
+    struct FontInfo {
+        std::string name;
+        std::string path;
+    };
+    std::vector<FontInfo> m_systemFonts;
 };
 
 #endif // MAINWINDOW_HPP

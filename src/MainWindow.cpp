@@ -111,10 +111,30 @@ std::string MainWindow::ToUtf8(const std::string& str) {
     return std::string(uBuf.data());
 }
 
+void MainWindow::scanSystemFonts() {
+    m_systemFonts.clear();
+    // Common Windows font paths
+    std::string fontDir = "C:\\Windows\\Fonts";
+    if (fs::exists(fontDir)) {
+        for (const auto& entry : fs::directory_iterator(fontDir)) {
+            std::string ext = entry.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+            if (ext == ".ttf" || ext == ".otf" || ext == ".ttc") {
+                m_systemFonts.push_back({entry.path().filename().string(), entry.path().string()});
+            }
+        }
+    }
+    // Sort fonts alphabetically
+    std::sort(m_systemFonts.begin(), m_systemFonts.end(), [](const FontInfo& a, const FontInfo& b) {
+        return a.name < b.name;
+    });
+}
+
 MainWindow::MainWindow(void* nativeWindow) : m_hwnd(nativeWindow) {
     if (!m_actorMgr.load()) {
         m_actorMgr.save(); // Save defaults
     }
+    scanSystemFonts();
     strncpy(m_outputPathBuf, "output_final.mp4", sizeof(m_outputPathBuf) - 1);
 }
 
@@ -487,8 +507,16 @@ void MainWindow::Render() {
                     char txtB[512]; strncpy(txtB, asset.text.c_str(), 511);
                     if (ImGui::InputTextMultiline("Text Content", txtB, 512, ImVec2(0, 60))) asset.text = txtB;
                     
-                    char fptB[256]; strncpy(fptB, asset.path.c_str(), 255);
-                    if (ImGui::InputText("Font Path", fptB, 256)) asset.path = fptB;
+                    if (ImGui::BeginCombo("Select Font", asset.path.empty() ? "Select font..." : fs::path(asset.path).filename().string().c_str())) {
+                        for (const auto& font : m_systemFonts) {
+                            bool isSelected = (asset.path == font.path);
+                            if (ImGui::Selectable(font.name.c_str(), isSelected)) {
+                                asset.path = font.path;
+                            }
+                            if (isSelected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
                     ImGui::SameLine();
                     if (ImGui::Button("B##font")) {
                         std::string p = browseForFile("*.ttf;*.otf\0");
@@ -614,9 +642,24 @@ void MainWindow::Render() {
 
                                         draw_list->PushClipRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), true);
 
-                                        draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 255, 50));
-
-                                        draw_list->AddRect(p1, p2, IM_COL32(0, 255, 255, 180), 0, 0, 2.0f);
+                                        if (asset.type == AssetType::MEDIA) {
+                                            draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 255, 50));
+                                            draw_list->AddRect(p1, p2, IM_COL32(0, 255, 255, 180), 0, 0, 2.0f);
+                                        } else {
+                                            // Optimized Text Preview
+                                            float textSize = (float)asset.fontSize * v_scale;
+                                            ImVec2 textBound = ImGui::CalcTextSize(asset.text.c_str());
+                                            // Scale text to match fontSize
+                                            float textScale = textSize / ImGui::GetFontSize();
+                                            ImVec2 finalSize = ImVec2(textBound.x * textScale, textBound.y * textScale);
+                                            
+                                            ImVec2 textPos = ImVec2(anchor_on_canvas.x - finalSize.x/2, anchor_on_canvas.y - finalSize.y/2);
+                                            
+                                            // Text background for readability
+                                            draw_list->AddRectFilled(ImVec2(textPos.x - 5, textPos.y - 5), ImVec2(textPos.x + finalSize.x + 5, textPos.y + finalSize.y + 5), IM_COL32(0, 0, 0, 150));
+                                            draw_list->AddText(ImGui::GetFont(), textSize, textPos, IM_COL32(255, 255, 255, 255), asset.text.c_str());
+                                            draw_list->AddRect(ImVec2(textPos.x - 5, textPos.y - 5), ImVec2(textPos.x + finalSize.x + 5, textPos.y + finalSize.y + 5), IM_COL32(255, 255, 0, 100));
+                                        }
 
                                         
 
