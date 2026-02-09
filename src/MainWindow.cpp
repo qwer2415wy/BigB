@@ -276,27 +276,75 @@ void MainWindow::runProcessingPipeline() {
             std::ifstream sf(ToWide(silenceLog).c_str());
             if (sf.is_open()) { std::stringstream ss; ss << sf.rdbuf(); sd.parseLog(ss.str()); sf.close(); }
 
-            const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
-            double rawStart = analyzer.findStartKeyword(actor.startKeywords);
-            double rawEnd = analyzer.findEndKeyword(actor.endKeywords);
+                        const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
 
-            double globalKwStart = rawStart;
-            double globalKwEnd = rawEnd;
-            if (isLong) {
-                if (rawStart > HEAD_SIZE) globalKwStart = (rawStart - HEAD_SIZE) + (duration - TAIL_SIZE);
-                if (rawEnd > HEAD_SIZE) globalKwEnd = (rawEnd - HEAD_SIZE) + (duration - TAIL_SIZE);
-                else if (rawEnd > 0.0) globalKwEnd = rawEnd;
-            }
+                        double rawStart = analyzer.findStartKeyword(actor.startKeywords);
+
+                        double rawEnd = analyzer.findEndKeyword(actor.endKeywords);
+
+            
+
+                        double globalKwStart = rawStart;
+
+                        double globalKwEnd = rawEnd;
+
+                        if (isLong) {
+
+                            if (rawStart > HEAD_SIZE) globalKwStart = (rawStart - HEAD_SIZE) + (duration - TAIL_SIZE);
+
+                            if (rawEnd > HEAD_SIZE) globalKwEnd = (rawEnd - HEAD_SIZE) + (duration - TAIL_SIZE);
+
+                            else if (rawEnd > 0.0) globalKwEnd = rawEnd;
+
+                        }
+
+            
 
                         double tS = 0.0;
-                        if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
-                            tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
+
+                        if (globalKwStart > 0.1) {
+
+                            // Keyword found: Start right after the keyword segment ends
+
+                            tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
+
+                            if (tS <= 0.0 || tS > (globalKwStart + 2.0)) tS = globalKwStart; 
+
                         } else {
-                            double p1 = sd.getFirstNonSilentPointAfter(0.0);
-                            double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
-                            double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
-                            tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
+
+                            // Fallback: Aggressively skip sounds that look like a countdown (3-2-1)
+
+                            // We seek the 4th significant sound burst
+
+                            double p = 0.0;
+
+                            for (int i = 0; i < 4; i++) {
+
+                                double nextP = sd.getFirstNonSilentPointAfter(p + (p == 0.0 ? 0.0 : 0.4));
+
+                                if (nextP > 0.0 && nextP < HEAD_SIZE) p = nextP;
+
+                                else break;
+
+                            }
+
+                            tS = p;
+
+                            
+
+                            // If still too early (e.g. noise at 0.1s), push it a bit
+
+                            if (tS < 0.5) {
+
+                                double pExtra = sd.getFirstNonSilentPointAfter(tS + 0.5);
+
+                                if (pExtra > 0.0 && pExtra < HEAD_SIZE) tS = pExtra;
+
+                            }
+
                         }
+
+            
             const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();

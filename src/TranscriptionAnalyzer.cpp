@@ -46,12 +46,14 @@ bool TranscriptionAnalyzer::parseJson(const std::string& jsonContent) {
 
 double TranscriptionAnalyzer::findStartKeyword(const std::vector<std::string>& keywords) const {
     double lastEnd = -1.0;
+    // Head section is usually within first 10 seconds of analysis
     for (const auto& segment : m_segments) {
-        double duration = segment.end - segment.start;
-        if (duration > 5.0) continue; // Allow slightly longer segments for leaders
+        if (segment.start > 10.0) continue; 
         for (const auto& kw : keywords) {
             if (segment.text.find(kw) != std::string::npos) {
-                lastEnd = segment.end;
+                if (segment.end > lastEnd) {
+                    lastEnd = segment.end;
+                }
             }
         }
     }
