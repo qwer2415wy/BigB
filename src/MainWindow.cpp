@@ -263,7 +263,7 @@ void MainWindow::runProcessingPipeline() {
 
             std::string silenceLog = audioWav + ".silence.txt";
             std::string silenceCmd = "\"" + depMgr.getFFmpegPath() + "\" -i \"" + input + "\" "
-                                     "-af \"aselect='lt(t," + std::to_string(HEAD_SIZE + 2.0) + ")+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-40dB:d=0.1\" "
+                                     "-af \"aselect='lt(t,10.0)+gt(t," + std::to_string(duration - TAIL_SIZE - 2.0) + ")',silencedetect=n=-45dB:d=0.1\" "
                                      "-f null - 2> \"" + silenceLog + "\"";
             runSystemCommand(silenceCmd);
             m_progress = progressStart + 0.35f;
@@ -300,17 +300,26 @@ void MainWindow::runProcessingPipeline() {
 
             
 
-                                    double tS = 0.0;
-                                    if (globalKwStart > 0.0 && globalKwStart < HEAD_SIZE) {
-                                        tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.1);
-                                    } else {
-                                        double p1 = sd.getFirstNonSilentPointAfter(0.0);
-                                        double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.2);
-                                        double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.2);
-                                        tS = (p3 < HEAD_SIZE && p3 > 0.0) ? p3 : ((p2 < HEAD_SIZE && p2 > 0.0) ? p2 : p1);
-                                    }
-            
-            const auto& segments = analyzer.getSegments();
+                                                double tS = 0.0;
+                                                double p1 = sd.getFirstNonSilentPointAfter(0.0);
+                                                double p2 = sd.getFirstNonSilentPointAfter(p1 + 0.4);
+                                                double p3 = sd.getFirstNonSilentPointAfter(p2 + 0.4);
+                                                
+                                                log(label + " Sound Points: p1=" + std::to_string(p1) + ", p2=" + std::to_string(p2) + ", p3=" + std::to_string(p3) + ", KwStart=" + std::to_string(globalKwStart));
+                                    
+                                                if (globalKwStart > 0.1 && globalKwStart < HEAD_SIZE) {
+                                                    tS = sd.getFirstNonSilentPointAfter(globalKwStart + 0.05);
+                                                    if (tS <= 0.0) tS = globalKwStart;
+                                                } else {
+                                                    // Better fallback: strictly try to get to p3 if possible, else p2, else p1
+                                                    if (p3 > 0.0 && p3 < HEAD_SIZE) tS = p3;
+                                                    else if (p2 > 0.0 && p2 < HEAD_SIZE) tS = p2;
+                                                    else tS = p1;
+                                                }
+                                                
+                                                // Final safety: If tS is still way too early (like 0.4s), it's likely noise or the very first countdown digit
+                                                if (tS > 0.0 && tS < 0.5 && p2 > 0.5) tS = p2;
+                                                const auto& segments = analyzer.getSegments();
             if (!segments.empty()) {
                 const auto& lastSeg = segments.back();
                 double gLastS = lastSeg.start;
