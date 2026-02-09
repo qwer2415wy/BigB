@@ -168,7 +168,8 @@ std::string CommandBuilder::build() const {
     int mTopIdx = 0;
     for (size_t i = 0; i < m_assets.size(); ++i) {
         const auto& asset = m_assets[i];
-        if (!asset.enabled || asset.placement != AssetPlacement::DURING_MAIN) continue;
+        if (!asset.enabled) continue;
+        if (asset.placement != AssetPlacement::DURING_MAIN && asset.placement != AssetPlacement::CUSTOM) continue;
 
         std::string nextV = "mv_ov" + std::to_string(mTopIdx++);
         if (asset.type == AssetType::MEDIA) {

@@ -597,17 +597,30 @@ void MainWindow::Render() {
                 }
 
                 ImGui::Separator();
-                ImGui::Text("Time Control (Relative to trimmed video):");
-                ImGui::PushItemWidth(120);
-                ImGui::DragFloat("Start (s)", &asset.startTime, 0.1f, -1.0f, 3600.0f, "%.1f");
-                ImGui::SameLine();
-                ImGui::DragFloat("End (s)", &asset.endTime, 0.1f, -1.0f, 3600.0f, "%.1f");
-                ImGui::PopItemWidth();
-                ImGui::TextDisabled("-1 means full duration.");
+                const char* items[] = { "預告前 (獨立)", "正片前 (獨立)", "結尾 (獨立)", "全局疊加 (Bar)", "僅預告期間疊加", "僅正片期間疊加", "客製化時間 (僅正片)" };
+                int current = (int)asset.placement; 
+                if (ImGui::Combo("出現位置", &current, items, IM_ARRAYSIZE(items))) {
+                    asset.placement = (AssetPlacement)current;
+                    // Reset times if not custom to avoid accidental cropping
+                    if (asset.placement != AssetPlacement::CUSTOM) {
+                        asset.startTime = -1.0f;
+                        asset.endTime = -1.0f;
+                    } else if (asset.startTime < 0) {
+                        asset.startTime = 0.0f; // Default start for custom
+                    }
+                }
 
-                const char* items[] = { "Before Preview", "Before Main Feature", "After Main", "Always On Top", "During Preview", "During Main Feature" };
-
-                                        int current = (int)asset.placement; if (ImGui::Combo("Placement", &current, items, IM_ARRAYSIZE(items))) asset.placement = (AssetPlacement)current;
+                if (asset.placement == AssetPlacement::CUSTOM) {
+                    ImGui::Indent();
+                    ImGui::Text("時間控制 (相對於剪切後的正片):");
+                    ImGui::PushItemWidth(120);
+                    ImGui::DragFloat("開始時間 (秒)", &asset.startTime, 0.1f, 0.0f, 3600.0f, "%.1f");
+                    ImGui::SameLine();
+                    ImGui::DragFloat("結束時間 (秒)", &asset.endTime, 0.1f, -1.0f, 3600.0f, "%.1f");
+                    ImGui::PopItemWidth();
+                    ImGui::TextDisabled("-1 表示持續到片段結束");
+                    ImGui::Unindent();
+                }
 
                                         
 

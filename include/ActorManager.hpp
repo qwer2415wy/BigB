@@ -10,7 +10,8 @@ enum class AssetPlacement {
     AFTER_MAIN,         // 結尾
     ALWAYS_ON_TOP,      // 全局疊加 (如 Bar)
     DURING_PREVIEW,     // 預告期間疊加
-    DURING_MAIN         // 正片期間疊加
+    DURING_MAIN,        // 正片期間疊加
+    CUSTOM              // 客製化時間 (僅在正片顯示)
 };
 
 enum class AssetType {
