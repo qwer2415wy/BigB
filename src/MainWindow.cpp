@@ -13,10 +13,12 @@
 #include <thread>
 #include <sstream>
 #include <algorithm>
+#include <cfloat>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include "DependencyManager.hpp"
+#include "backends/imgui_impl_opengl3.h"
 
 namespace fs = std::filesystem;
 #include "CommandBuilder.hpp"
@@ -118,19 +120,72 @@ std::string MainWindow::ToUtf8(const std::string& str) {
     return std::string(uBuf.data());
 }
 
-void MainWindow::scanSystemFonts() {
-    m_systemFonts.clear();
-    // Common Windows font paths
-    std::string fontDir = "C:\\Windows\\Fonts";
-    if (fs::exists(fontDir)) {
-        for (const auto& entry : fs::directory_iterator(fontDir)) {
-            std::string ext = entry.path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-            if (ext == ".ttf" || ext == ".otf" || ext == ".ttc") {
-                m_systemFonts.push_back({entry.path().filename().string(), entry.path().string()});
+ImFont* MainWindow::getPreviewFont(const std::string& fontPath) {
+    if (fontPath.empty()) return ImGui::GetFont();
+    if (!fs::exists(fontPath)) {
+        if (m_missingFontsLogged.insert(fontPath).second) {
+            log("Font file missing, using default: " + fontPath);
+        }
+        return ImGui::GetFont();
+    }
+
+    auto it = m_fontCache.find(fontPath);
+    if (it != m_fontCache.end() && it->second) return it->second;
+
+    ImGuiIO& io = ImGui::GetIO();
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH = false;
+
+    ImFont* font = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 18.0f, &cfg, io.Fonts->GetGlyphRangesChineseFull());
+    if (!font) {
+        log("Failed to load font for preview, using default: " + fontPath);
+        return ImGui::GetFont();
+    }
+
+    io.Fonts->Build();
+    ImGui_ImplOpenGL3_DestroyFontsTexture();
+    ImGui_ImplOpenGL3_CreateFontsTexture();
+    m_fontCache[fontPath] = font;
+    return font;
+}
+
+void MainWindow::addFontsFromDir(const std::string& dir) {
+    if (!fs::exists(dir)) return;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        if (ext == ".ttf" || ext == ".otf" || ext == ".ttc") {
+            std::string fontPath = entry.path().u8string();
+            bool exists = std::any_of(m_systemFonts.begin(), m_systemFonts.end(), [&](const FontInfo& f) {
+                return f.path == fontPath;
+            });
+            if (!exists) {
+                m_systemFonts.push_back({entry.path().filename().u8string(), fontPath});
             }
         }
     }
+}
+
+void MainWindow::scanSystemFonts() {
+    m_systemFonts.clear();
+    // System fonts
+    addFontsFromDir("C:\\Windows\\Fonts");
+
+    // Current user fonts
+    char localAppData[MAX_PATH] = {0};
+    DWORD localLen = GetEnvironmentVariableA("LOCALAPPDATA", localAppData, MAX_PATH);
+    if (localLen > 0) {
+        addFontsFromDir(std::string(localAppData) + "\\Microsoft\\Windows\\Fonts");
+    }
+
+    char appData[MAX_PATH] = {0};
+    DWORD appLen = GetEnvironmentVariableA("APPDATA", appData, MAX_PATH);
+    if (appLen > 0) {
+        addFontsFromDir(std::string(appData) + "\\Microsoft\\Windows\\Fonts");
+    }
+
     // Sort fonts alphabetically
     std::sort(m_systemFonts.begin(), m_systemFonts.end(), [](const FontInfo& a, const FontInfo& b) {
         return a.name < b.name;
@@ -370,7 +425,14 @@ void MainWindow::runProcessingPipeline() {
         cmdBuilder.setMainVideo(m_mainPathBuf, resM.first, resM.second);
 
         const auto& actor = m_actorMgr.getActors()[m_currentActorIdx];
-        cmdBuilder.setActorAssets(actor.assets);
+        std::vector<AssetConfig> sanitizedAssets = actor.assets;
+        for (auto& asset : sanitizedAssets) {
+            if (asset.type == AssetType::TEXT && !asset.path.empty() && !fs::exists(asset.path)) {
+                log("Font file missing for render, falling back to default: " + asset.path);
+                asset.path.clear();
+            }
+        }
+        cmdBuilder.setActorAssets(sanitizedAssets);
         cmdBuilder.setOutput(m_outputPathBuf);
 
         log("Executing Final Render Command...");
@@ -766,18 +828,19 @@ void MainWindow::Render() {
                                             draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 255, 50));
                                             draw_list->AddRect(p1, p2, IM_COL32(0, 255, 255, 180), 0, 0, 2.0f);
                                         } else {
-                                            // Optimized Text Preview
+                                            // Optimized Text Preview (use selected font if available)
+                                            ImFont* previewFont = getPreviewFont(asset.path);
                                             float textSize = (float)asset.fontSize * v_scale;
-                                            ImVec2 textBound = ImGui::CalcTextSize(asset.text.c_str());
+                                            ImVec2 textBound = previewFont->CalcTextSizeA(previewFont->FontSize, FLT_MAX, 0.0f, asset.text.c_str());
                                             // Scale text to match fontSize
-                                            float textScale = textSize / ImGui::GetFontSize();
+                                            float textScale = textSize / previewFont->FontSize;
                                             ImVec2 finalSize = ImVec2(textBound.x * textScale, textBound.y * textScale);
                                             
                                             ImVec2 textPos = ImVec2(anchor_on_canvas.x - finalSize.x/2, anchor_on_canvas.y - finalSize.y/2);
                                             
                                             // Text background for readability
                                             draw_list->AddRectFilled(ImVec2(textPos.x - 5, textPos.y - 5), ImVec2(textPos.x + finalSize.x + 5, textPos.y + finalSize.y + 5), IM_COL32(0, 0, 0, 150));
-                                            draw_list->AddText(ImGui::GetFont(), textSize, textPos, IM_COL32(255, 255, 255, 255), asset.text.c_str());
+                                            draw_list->AddText(previewFont, textSize, textPos, IM_COL32(255, 255, 255, 255), asset.text.c_str());
                                             draw_list->AddRect(ImVec2(textPos.x - 5, textPos.y - 5), ImVec2(textPos.x + finalSize.x + 5, textPos.y + finalSize.y + 5), IM_COL32(255, 255, 0, 100));
                                         }
 

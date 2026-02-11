@@ -6,6 +6,8 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include "ActorManager.hpp"
 
 // ImGui headers are not strictly needed in the header if we only expose a Render() method,
@@ -67,6 +69,8 @@ private:
     void openSaveDialog(); // New: Save As dialog
     std::string browseForFile(const char* filter);
     int runSystemCommand(const std::string& utf8Cmd);
+    void addFontsFromDir(const std::string& dir);
+    ImFont* getPreviewFont(const std::string& fontPath);
 
     // Encoding Helper
     std::string ToUtf8(const std::string& str);
@@ -76,6 +80,8 @@ private:
         std::string path;
     };
     std::vector<FontInfo> m_systemFonts;
+    std::unordered_map<std::string, ImFont*> m_fontCache;
+    std::unordered_set<std::string> m_missingFontsLogged;
 };
 
 #endif // MAINWINDOW_HPP
