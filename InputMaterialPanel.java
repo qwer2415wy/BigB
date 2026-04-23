@@ -32,11 +32,13 @@ class InputMaterialPanel extends JPanel {
 
     private final JTextField videoPathField = new JTextField("尚未選擇影片");
     private final JTextField actorConfigField = new JTextField("尚未載入演員列表");
+    private final JTextField outputFolderField = new JTextField("尚未選擇輸出資料夾");
     private final JLabel videoCheckLabel = new JLabel("影片格式：尚未檢查");
     private final JLabel statusLabel = new JLabel("請先選擇來源影片與演員設定檔。");
     private final DefaultListModel<String> actorListModel = new DefaultListModel<>();
     private final JList<String> actorList = new JList<>(actorListModel);
     private File actorConfigFile;
+    private File outputFolder;
 
     private boolean videoFormatOk;
     private boolean actorConfigOk;
@@ -63,9 +65,13 @@ class InputMaterialPanel extends JPanel {
         addPathField(actorConfigField, gbc, 2);
         addButton("載入演員", gbc, 2, this::chooseActorConfig);
 
-        addEditorButton(gbc, 3);
-        addActorList(gbc, 4);
-        addStatus(gbc, 5);
+        addLabel("輸出資料夾", gbc, 3);
+        addPathField(outputFolderField, gbc, 3);
+        addButton("選擇位置", gbc, 3, this::chooseOutputFolder);
+
+        addEditorButton(gbc, 4);
+        addActorList(gbc, 5);
+        addStatus(gbc, 6);
     }
 
     private void addLabel(String text, GridBagConstraints gbc, int row) {
@@ -193,6 +199,22 @@ class InputMaterialPanel extends JPanel {
             actorConfigField.setText(selectedFile.getAbsolutePath());
             loadActors(selectedFile);
             updateStatus();
+        }
+    }
+
+    private void chooseOutputFolder() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("選擇輸出資料夾");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setAcceptAllFileFilterUsed(false);
+        if (outputFolder != null && outputFolder.isDirectory()) {
+            chooser.setCurrentDirectory(outputFolder);
+            chooser.setSelectedFile(outputFolder);
+        }
+
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            outputFolder = chooser.getSelectedFile();
+            outputFolderField.setText(outputFolder.getAbsolutePath());
         }
     }
 

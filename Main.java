@@ -1,7 +1,9 @@
 import java.awt.BorderLayout;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
@@ -45,7 +47,7 @@ public class Main {
 
 class VideoWorkflowFrame extends JFrame {
     VideoWorkflowFrame() {
-        super("影片自動化流程工具 - Java Ver1");
+        super("影片自動化流程工具 - Ver1.1");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(980, 680));
         setLocationRelativeTo(null);
@@ -69,7 +71,7 @@ class VideoWorkflowFrame extends JFrame {
         title.setFont(AppFonts.display(Font.BOLD, 34));
         title.setForeground(new Color(248, 246, 235));
 
-        JLabel subtitle = new JLabel("Java 重建工作區 - 先完成 UI，再逐步接回影片處理流程。");
+        JLabel subtitle = new JLabel("版權：SunOfficial.TOP 2026 | 聯絡：contact@sunofficial.top");
         subtitle.setFont(AppFonts.ui(Font.PLAIN, 15));
         subtitle.setForeground(new Color(224, 220, 200));
 
@@ -96,13 +98,10 @@ class VideoWorkflowFrame extends JFrame {
 
         gbc.gridx = 0;
         gbc.gridy = 1;
-        gbc.weightx = 0.58;
+        gbc.gridwidth = 2;
+        gbc.weightx = 1;
         gbc.weighty = 0.75;
-        panel.add(createCard("3. 輸出設定", createOutputPanel()), gbc);
-
-        gbc.gridx = 1;
-        gbc.weightx = 0.42;
-        panel.add(createCard("4. 執行紀錄", createLogPanel()), gbc);
+        panel.add(createCard("3. 執行紀錄", createLogPanel()), gbc);
 
         return panel;
     }
@@ -117,7 +116,7 @@ class VideoWorkflowFrame extends JFrame {
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridx = 0;
         gbc.anchor = GridBagConstraints.WEST;
-        gbc.insets = new Insets(8, 4, 8, 4);
+        gbc.insets = new Insets(2, 4, 8, 4);
 
         panel.add(option("偵測倒數片段"), gbc);
         gbc.gridy = 1;
@@ -133,22 +132,6 @@ class VideoWorkflowFrame extends JFrame {
         gbc.weightx = 1;
         gbc.insets = new Insets(22, 4, 4, 4);
         panel.add(start, gbc);
-
-        return panel;
-    }
-
-    private JPanel createOutputPanel() {
-        JPanel panel = transparentPanel(new GridBagLayout());
-        GridBagConstraints gbc = formConstraints();
-
-        addLabel(panel, "輸出資料夾", gbc, 0);
-        addField(panel, ".\\exports", gbc, 0);
-
-        addLabel(panel, "解析度", gbc, 1);
-        addField(panel, "1920 x 1080", gbc, 1);
-
-        addLabel(panel, "編碼格式", gbc, 2);
-        addField(panel, "H.264 / h264_nvenc，可自動 fallback", gbc, 2);
 
         return panel;
     }
@@ -202,39 +185,8 @@ class VideoWorkflowFrame extends JFrame {
         return card;
     }
 
-    private GridBagConstraints formConstraints() {
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(7, 4, 7, 4);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.anchor = GridBagConstraints.WEST;
-        return gbc;
-    }
-
-    private void addLabel(JPanel panel, String text, GridBagConstraints gbc, int row) {
-        JLabel label = new JLabel(text);
-        label.setFont(AppFonts.ui(Font.BOLD, 13));
-        label.setForeground(new Color(50, 63, 60));
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weightx = 0;
-        panel.add(label, gbc);
-    }
-
-    private void addField(JPanel panel, String text, GridBagConstraints gbc, int row) {
-        JTextField field = new JTextField(text);
-        field.setFont(AppFonts.ui(Font.PLAIN, 13));
-        gbc.gridx = 1;
-        gbc.gridy = row;
-        gbc.weightx = 1;
-        panel.add(field, gbc);
-    }
-
     private JCheckBox option(String text) {
-        JCheckBox checkBox = new JCheckBox(text, true);
-        checkBox.setOpaque(false);
-        checkBox.setFont(AppFonts.ui(Font.PLAIN, 14));
-        checkBox.setForeground(new Color(43, 58, 54));
-        return checkBox;
+        return new HandwrittenCheckBox(text, true);
     }
 
     private JButton primaryButton(String text) {
@@ -295,6 +247,63 @@ class CoffeeButton extends JButton {
     }
 }
 
+class HandwrittenCheckBox extends JCheckBox {
+    private static final int BOX_SIZE = 18;
+
+    HandwrittenCheckBox(String text, boolean selected) {
+        super(text, selected);
+        setOpaque(false);
+        setFocusPainted(false);
+        setBorderPainted(false);
+        setContentAreaFilled(false);
+        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        setFont(AppFonts.display(Font.PLAIN, 16));
+        setForeground(new Color(62, 44, 34));
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g2 = (Graphics2D) graphics.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+        int boxX = 2;
+        int boxY = (getHeight() - BOX_SIZE) / 2;
+        Color strokeColor = getModel().isRollover() ? new Color(101, 64, 44) : new Color(78, 52, 38);
+
+        g2.setColor(new Color(252, 247, 232, 210));
+        g2.fillRoundRect(boxX, boxY, BOX_SIZE, BOX_SIZE, 6, 6);
+
+        g2.setColor(strokeColor);
+        g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.drawRoundRect(boxX, boxY + 1, BOX_SIZE - 2, BOX_SIZE - 2, 6, 6);
+        g2.drawRoundRect(boxX + 1, boxY, BOX_SIZE - 3, BOX_SIZE - 3, 5, 5);
+
+        if (isSelected()) {
+            g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.drawLine(boxX + 4, boxY + 10, boxX + 8, boxY + 14);
+            g2.drawLine(boxX + 8, boxY + 14, boxX + 15, boxY + 5);
+            g2.drawLine(boxX + 4, boxY + 11, boxX + 8, boxY + 15);
+            g2.drawLine(boxX + 8, boxY + 15, boxX + 14, boxY + 6);
+        }
+
+        FontMetrics metrics = g2.getFontMetrics(getFont());
+        int textX = boxX + BOX_SIZE + 10;
+        int textY = (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent();
+        g2.setFont(getFont());
+        g2.setColor(isEnabled() ? getForeground() : new Color(120, 108, 97));
+        g2.drawString(getText(), textX, textY);
+        g2.dispose();
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        FontMetrics metrics = getFontMetrics(getFont());
+        int width = BOX_SIZE + 16 + metrics.stringWidth(getText());
+        int height = Math.max(BOX_SIZE + 6, metrics.getHeight() + 6);
+        return new Dimension(width, height);
+    }
+}
+
 class AppFonts {
     private static final String UI_FONT = pickFont(
             "Microsoft JhengHei UI",
@@ -330,7 +339,21 @@ class AppFonts {
         for (String key : keys) {
             UIManager.put(key, base);
         }
-    }
+
+        UIManager.put("FileChooser.openDialogTitleText", "開啟");
+        UIManager.put("FileChooser.saveDialogTitleText", "儲存");
+        UIManager.put("FileChooser.openButtonText", "開啟");
+        UIManager.put("FileChooser.saveButtonText", "儲存");
+        UIManager.put("FileChooser.cancelButtonText", "取消");
+        UIManager.put("FileChooser.lookInLabelText", "查詢位置");
+        UIManager.put("FileChooser.fileNameLabelText", "檔案名稱");
+        UIManager.put("FileChooser.filesOfTypeLabelText", "檔案類型");
+        UIManager.put("FileChooser.upFolderToolTipText", "上一層資料夾");
+        UIManager.put("FileChooser.homeFolderToolTipText", "桌面");
+        UIManager.put("FileChooser.newFolderToolTipText", "新增資料夾");
+        UIManager.put("FileChooser.listViewButtonToolTipText", "清單");
+        UIManager.put("FileChooser.detailsViewButtonToolTipText", "詳細資料");
+        }
 
     static Font ui(int style, int size) {
         return new Font(UI_FONT, style, size);
