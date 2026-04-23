@@ -10,8 +10,11 @@ import java.awt.GraphicsEnvironment;
 import java.awt.GradientPaint;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.Image;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -46,10 +49,14 @@ public class Main {
 }
 
 class VideoWorkflowFrame extends JFrame {
+    private final InputMaterialPanel inputMaterialPanel = new InputMaterialPanel();
+    private JButton startButton;
+
     VideoWorkflowFrame() {
         super("影片自動化流程工具 - Ver1.1");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(980, 680));
+        setIconImage(AppIconFactory.createAppIconImage(256));
         setLocationRelativeTo(null);
 
         GradientPanel root = new GradientPanel();
@@ -108,7 +115,7 @@ class VideoWorkflowFrame extends JFrame {
 
     // 導入輸入Class項目
     private JPanel createInputPanel() {
-        return new InputMaterialPanel();
+        return inputMaterialPanel;
     }
 
     private JPanel createAutomationPanel() {
@@ -126,14 +133,22 @@ class VideoWorkflowFrame extends JFrame {
         gbc.gridy = 3;
         panel.add(option("可用時使用 NVIDIA NVENC"), gbc);
 
-        JButton start = primaryButton("開始處理");
+        startButton = primaryButton("開始處理");
+        startButton.setEnabled(false);
+        inputMaterialPanel.setReadinessChangeListener(this::syncStartButtonState);
         gbc.gridy = 4;
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1;
         gbc.insets = new Insets(22, 4, 4, 4);
-        panel.add(start, gbc);
+        panel.add(startButton, gbc);
 
         return panel;
+    }
+
+    private void syncStartButtonState() {
+        if (startButton != null) {
+            startButton.setEnabled(inputMaterialPanel.isReadyForProcessing());
+        }
     }
 
     private JScrollPane createLogPanel() {
@@ -395,5 +410,51 @@ class GradientPanel extends JPanel {
         g2.setPaint(paint);
         g2.fillRect(0, 0, getWidth(), getHeight());
         g2.dispose();
+    }
+}
+
+class AppIconFactory {
+    static Image createAppIconImage(int size) {
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = image.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+
+        g2.setPaint(new GradientPaint(
+                0, 0, new Color(33, 56, 58),
+                size, size, new Color(116, 72, 43)));
+
+        float corner = size * 0.26f;
+        g2.fill(new RoundRectangle2D.Float(0, 0, size, size, corner, corner));
+
+        g2.setColor(new Color(255, 248, 231, 230));
+        int triangleWidth = Math.round(size * 0.33f);
+        int triangleHeight = Math.round(size * 0.4f);
+        int centerX = Math.round(size * 0.53f);
+        int centerY = size / 2;
+        int[] xPoints = {
+                centerX - triangleWidth / 2,
+                centerX - triangleWidth / 2,
+                centerX + triangleWidth / 2
+        };
+        int[] yPoints = {
+                centerY - triangleHeight / 2,
+                centerY + triangleHeight / 2,
+                centerY
+        };
+        g2.fillPolygon(xPoints, yPoints, 3);
+
+        g2.setColor(new Color(255, 255, 255, 75));
+        g2.setStroke(new BasicStroke(Math.max(2f, size * 0.03f)));
+        g2.draw(new RoundRectangle2D.Float(
+                size * 0.07f,
+                size * 0.07f,
+                size * 0.86f,
+                size * 0.86f,
+                corner * 0.9f,
+                corner * 0.9f));
+
+        g2.dispose();
+        return image;
     }
 }

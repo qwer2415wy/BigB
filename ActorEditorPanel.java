@@ -25,6 +25,8 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 class ActorEditorPanel extends JPanel {
@@ -33,11 +35,15 @@ class ActorEditorPanel extends JPanel {
     private final JTextField actorNameField = new JTextField();
     private final JTextArea startKeywordsArea = new JTextArea(4, 24);
     private final JTextArea endKeywordsArea = new JTextArea(4, 24);
+    private final JLabel fileLabel = new JLabel("目前檔案：未命名設定檔");
+    private final JLabel saveStateLabel = new JLabel("儲存狀態：尚未儲存");
     private final JLabel assetSummaryLabel = new JLabel("素材數量：0");
-    private final JLabel statusLabel = new JLabel("尚未載入 actors.json");
+    private final JLabel statusLabel = new JLabel("尚未開啟演員設定檔");
 
     private File currentFile;
     private boolean loadingSelection;
+    private boolean dirty;
+    private int editingIndex = -1;
 
     ActorEditorPanel() {
         super(new BorderLayout(14, 14));
@@ -48,25 +54,30 @@ class ActorEditorPanel extends JPanel {
 
     void loadFile(File file) {
         try {
-            List<ActorConfigData> actors = ActorConfigStore.load(file);
-            currentFile = file;
-            actorListModel.clear();
-            for (ActorConfigData actor : actors) {
-                actorListModel.addElement(actor);
-            }
-            if (!actors.isEmpty()) {
-                actorList.setSelectedIndex(0);
-            } else {
-                clearEditor();
-            }
+            loadSession(file, ActorConfigStore.load(file), false);
             setStatus("已載入：" + file.getAbsolutePath(), true);
         } catch (IOException exception) {
             setStatus("載入失敗：" + exception.getMessage(), false);
         }
     }
 
+    void loadSession(File file, List<ActorConfigData> actors, boolean dirtyState) {
+        currentFile = file;
+        dirty = dirtyState;
+        actorListModel.clear();
+        for (ActorConfigData actor : actors) {
+            actorListModel.addElement(actor.copy());
+        }
+        if (!actors.isEmpty()) {
+            actorList.setSelectedIndex(0);
+        } else {
+            clearEditor();
+        }
+        updateStatusLabel();
+    }
+
     private void buildLayout() {
-        add(createToolbar(), BorderLayout.NORTH);
+        add(createHeaderPanel(), BorderLayout.NORTH);
         add(createBody(), BorderLayout.CENTER);
         add(statusLabel, BorderLayout.SOUTH);
 
@@ -77,20 +88,90 @@ class ActorEditorPanel extends JPanel {
         actorList.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
         actorList.addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting()) {
+                applyEditorToSelected();
                 showSelectedActor();
             }
         });
+
+        DocumentListener dirtyListener = new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent event) {
+                handleEditorChange();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent event) {
+                handleEditorChange();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent event) {
+                handleEditorChange();
+            }
+        };
+        actorNameField.getDocument().addDocumentListener(dirtyListener);
+        startKeywordsArea.getDocument().addDocumentListener(dirtyListener);
+        endKeywordsArea.getDocument().addDocumentListener(dirtyListener);
+    }
+
+    private JPanel createHeaderPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setOpaque(false);
+        panel.add(createFileStatusPanel(), BorderLayout.NORTH);
+        panel.add(createToolbar(), BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel createFileStatusPanel() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setOpaque(false);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(200, 184, 146)),
+                BorderFactory.createEmptyBorder(10, 12, 10, 12)));
+
+        fileLabel.setFont(AppFonts.ui(java.awt.Font.BOLD, 13));
+        fileLabel.setForeground(new Color(50, 63, 60));
+        saveStateLabel.setFont(AppFonts.ui(java.awt.Font.BOLD, 13));
+        saveStateLabel.setForeground(new Color(70, 42, 27));
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.insets = new Insets(0, 0, 4, 18);
+        panel.add(fileLabel, gbc);
+
+        gbc.gridx = 1;
+        gbc.insets = new Insets(0, 0, 4, 0);
+        panel.add(saveStateLabel, gbc);
+
+        return panel;
     }
 
     private JPanel createToolbar() {
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel toolbar = new JPanel(new BorderLayout(10, 0));
         toolbar.setOpaque(false);
-        toolbar.add(button("開啟 JSON", this::chooseJsonFile));
-        toolbar.add(button("新增演員", this::addActor));
-        toolbar.add(button("套用修改", this::applyEditorToSelected));
-        toolbar.add(button("刪除演員", this::deleteSelectedActor));
-        toolbar.add(button("儲存 JSON", this::saveJsonFile));
+
+        JPanel fileGroup = createToolbarGroup("檔案");
+        fileGroup.add(button("新建設定檔", this::createNewConfig));
+        fileGroup.add(button("開啟檔案", this::chooseJsonFile));
+        fileGroup.add(button("儲存", this::saveJsonFile));
+        fileGroup.add(button("另存新檔", this::saveJsonFileAs));
+
+        JPanel actorGroup = createToolbarGroup("演員");
+        actorGroup.add(button("新增演員", this::addActor));
+        actorGroup.add(button("刪除演員", this::deleteSelectedActor));
+
+        toolbar.add(fileGroup, BorderLayout.WEST);
+        toolbar.add(actorGroup, BorderLayout.CENTER);
         return toolbar;
+    }
+
+    private JPanel createToolbarGroup(String title) {
+        JPanel group = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        group.setOpaque(false);
+        group.setBorder(BorderFactory.createTitledBorder(title));
+        return group;
     }
 
     private JPanel createBody() {
@@ -99,7 +180,7 @@ class ActorEditorPanel extends JPanel {
 
         JScrollPane listScroll = new JScrollPane(actorList);
         listScroll.setPreferredSize(new Dimension(230, 420));
-        listScroll.setBorder(BorderFactory.createTitledBorder("演員列表"));
+        listScroll.setBorder(BorderFactory.createTitledBorder("此設定檔包含的演員"));
         body.add(listScroll, BorderLayout.WEST);
         body.add(createEditor(), BorderLayout.CENTER);
         return body;
@@ -108,7 +189,7 @@ class ActorEditorPanel extends JPanel {
     private JPanel createEditor() {
         JPanel editor = new JPanel(new GridBagLayout());
         editor.setOpaque(false);
-        editor.setBorder(BorderFactory.createTitledBorder("演員內容"));
+        editor.setBorder(BorderFactory.createTitledBorder("選取演員的詳細內容"));
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
@@ -179,12 +260,25 @@ class ActorEditorPanel extends JPanel {
     }
 
     private void chooseJsonFile() {
+        if (!resolveUnsavedChanges("開啟其他演員設定檔")) {
+            return;
+        }
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("開啟 actors.json");
+        chooser.setDialogTitle("開啟演員設定檔");
         chooser.setFileFilter(new FileNameExtensionFilter("JSON 設定檔 (*.json)", "json"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             loadFile(chooser.getSelectedFile());
         }
+    }
+
+    private void createNewConfig() {
+        if (!resolveUnsavedChanges("建立新的演員設定檔")) {
+            return;
+        }
+        List<ActorConfigData> actors = new ArrayList<>();
+        actors.add(ActorConfigData.createDefault("Default Actor"));
+        loadSession(null, actors, true);
+        setStatus("已建立新的演員設定檔，請記得儲存。", true);
     }
 
     private void addActor() {
@@ -192,6 +286,7 @@ class ActorEditorPanel extends JPanel {
         ActorConfigData actor = ActorConfigData.createDefault("New Actor");
         actorListModel.addElement(actor);
         actorList.setSelectedIndex(actorListModel.size() - 1);
+        markDirty();
         setStatus("已新增演員，請編輯後儲存。", true);
     }
 
@@ -217,28 +312,45 @@ class ActorEditorPanel extends JPanel {
         } else {
             clearEditor();
         }
-        setStatus("已刪除演員，記得儲存 JSON。", true);
+        markDirty();
+        setStatus("已刪除演員，請記得儲存。", true);
     }
 
-    private void saveJsonFile() {
+    boolean saveJsonFile() {
         applyEditorToSelected();
         if (currentFile == null) {
-            JFileChooser chooser = new JFileChooser();
-            chooser.setDialogTitle("儲存 actors.json");
-            chooser.setSelectedFile(new File("actors.json"));
-            chooser.setFileFilter(new FileNameExtensionFilter("JSON 設定檔 (*.json)", "json"));
-            if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
-                return;
-            }
-            currentFile = chooser.getSelectedFile();
+            return saveJsonFileAs();
         }
 
         try {
             ActorConfigStore.save(currentFile, actorsFromModel());
+            dirty = false;
+            updateStatusLabel();
             setStatus("已儲存：" + currentFile.getAbsolutePath(), true);
+            return true;
         } catch (IOException exception) {
             setStatus("儲存失敗：" + exception.getMessage(), false);
+            return false;
         }
+    }
+
+    boolean saveJsonFileAs() {
+        applyEditorToSelected();
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("另存演員設定檔");
+        chooser.setSelectedFile(new File(currentFile == null ? "actor-config.json" : currentFile.getName()));
+        chooser.setFileFilter(new FileNameExtensionFilter("JSON 設定檔 (*.json)", "json"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return false;
+        }
+
+        File selectedFile = chooser.getSelectedFile();
+        if (!selectedFile.getName().toLowerCase().endsWith(".json")) {
+            selectedFile = new File(selectedFile.getParentFile(), selectedFile.getName() + ".json");
+        }
+
+        currentFile = selectedFile;
+        return saveJsonFile();
     }
 
     private void showSelectedActor() {
@@ -253,6 +365,7 @@ class ActorEditorPanel extends JPanel {
         }
 
         loadingSelection = true;
+        editingIndex = actorList.getSelectedIndex();
         actorNameField.setText(actor.name);
         startKeywordsArea.setText(String.join("\n", actor.startKeywords));
         endKeywordsArea.setText(String.join("\n", actor.endKeywords));
@@ -265,8 +378,8 @@ class ActorEditorPanel extends JPanel {
             return;
         }
 
-        int index = actorList.getSelectedIndex();
-        if (index < 0) {
+        int index = editingIndex;
+        if (index < 0 || index >= actorListModel.size()) {
             return;
         }
 
@@ -276,6 +389,20 @@ class ActorEditorPanel extends JPanel {
         actor.startKeywords = linesToList(startKeywordsArea.getText());
         actor.endKeywords = linesToList(endKeywordsArea.getText());
         actorList.repaint();
+    }
+
+    private void handleEditorChange() {
+        if (loadingSelection) {
+            return;
+        }
+        markDirty();
+    }
+
+    private void markDirty() {
+        if (!dirty) {
+            dirty = true;
+            updateStatusLabel();
+        }
     }
 
     private List<String> linesToList(String text) {
@@ -299,15 +426,91 @@ class ActorEditorPanel extends JPanel {
     }
 
     private void clearEditor() {
+        loadingSelection = true;
+        editingIndex = -1;
         actorNameField.setText("");
         startKeywordsArea.setText("");
         endKeywordsArea.setText("");
         assetSummaryLabel.setText("素材數量：0");
+        loadingSelection = false;
     }
 
     private void setStatus(String text, boolean ok) {
         statusLabel.setText(text);
         statusLabel.setForeground(ok ? new Color(43, 92, 59) : new Color(150, 45, 35));
+    }
+
+    private void updateStatusLabel() {
+        String fileName = currentFile == null ? "未命名設定檔" : currentFile.getName();
+        fileLabel.setText("目前檔案：" + fileName);
+        if (dirty) {
+            saveStateLabel.setText("儲存狀態：已修改未儲存");
+            saveStateLabel.setForeground(new Color(150, 45, 35));
+        } else {
+            saveStateLabel.setText("儲存狀態：已儲存");
+            saveStateLabel.setForeground(new Color(43, 92, 59));
+        }
+        setStatus("目前正在編輯「" + fileName + "」。", true);
+    }
+
+    private boolean resolveUnsavedChanges(String actionLabel) {
+        applyEditorToSelected();
+        if (!dirty) {
+            return true;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(
+                this,
+                "目前設定尚未儲存，是否先儲存再" + actionLabel + "？",
+                "尚未儲存的變更",
+                JOptionPane.YES_NO_CANCEL_OPTION,
+                JOptionPane.WARNING_MESSAGE);
+        if (choice == JOptionPane.CANCEL_OPTION || choice == JOptionPane.CLOSED_OPTION) {
+            return false;
+        }
+        if (choice == JOptionPane.YES_OPTION) {
+            return saveJsonFile();
+        }
+        return true;
+    }
+
+    boolean confirmCloseEditor() {
+        applyEditorToSelected();
+        if (!dirty) {
+            return true;
+        }
+
+        Object[] options = {"儲存並關閉", "直接關閉", "取消"};
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                "演員設定已修改但尚未儲存，是否要先儲存？",
+                "尚未儲存的變更",
+                JOptionPane.YES_NO_CANCEL_OPTION,
+                JOptionPane.WARNING_MESSAGE,
+                null,
+                options,
+                options[0]);
+        if (choice == 0) {
+            return saveJsonFile();
+        }
+        if (choice == 1) {
+            return true;
+        }
+        return false;
+    }
+
+    boolean isDirty() {
+        applyEditorToSelected();
+        return dirty;
+    }
+
+    File getCurrentFile() {
+        return currentFile;
+    }
+
+    List<ActorConfigData> getActorConfigs() {
+        applyEditorToSelected();
+        return actorsFromModel();
     }
 }
 
@@ -333,6 +536,15 @@ class ActorConfigData {
 
     int assetCount() {
         return JsonLite.countTopLevelObjects(assetsJson);
+    }
+
+    ActorConfigData copy() {
+        ActorConfigData actor = new ActorConfigData();
+        actor.name = name;
+        actor.startKeywords = new ArrayList<>(startKeywords);
+        actor.endKeywords = new ArrayList<>(endKeywords);
+        actor.assetsJson = assetsJson;
+        return actor;
     }
 
     @Override
@@ -441,6 +653,11 @@ class JsonLite {
         return matcher.find() ? unescape(matcher.group(1)) : fallback;
     }
 
+    static boolean hasStringField(String objectJson, String field) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:\\s*\"");
+        return pattern.matcher(objectJson).find();
+    }
+
     static List<String> readStringArrayField(String objectJson, String field) {
         String raw = readArrayFieldRaw(objectJson, field, "[]");
         List<String> values = new ArrayList<>();
@@ -466,6 +683,19 @@ class JsonLite {
 
         int end = findMatchingBracket(objectJson, start, '[', ']');
         return end < 0 ? fallback : objectJson.substring(start, end + 1);
+    }
+
+    static boolean hasArrayField(String objectJson, String field) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:");
+        Matcher matcher = pattern.matcher(objectJson);
+        if (!matcher.find()) {
+            return false;
+        }
+        int start = objectJson.indexOf('[', matcher.end());
+        if (start < 0) {
+            return false;
+        }
+        return findMatchingBracket(objectJson, start, '[', ']') >= 0;
     }
 
     static int countTopLevelObjects(String arrayJson) {
