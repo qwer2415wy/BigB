@@ -27,7 +27,6 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
-import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
@@ -205,10 +204,6 @@ class VideoWorkflowFrame extends JFrame {
     }
 
     private JButton primaryButton(String text) {
-        return coffeeButton(text);
-    }
-
-    private JButton secondaryButton(String text) {
         return coffeeButton(text);
     }
 

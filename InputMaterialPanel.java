@@ -6,14 +6,10 @@ import java.awt.Insets;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.DefaultComboBoxModel;
@@ -240,20 +236,6 @@ class InputMaterialPanel extends JPanel {
         updateStatus();
     }
 
-    private void chooseActorConfig() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("開啟演員設定檔");
-        chooser.setFileFilter(new FileNameExtensionFilter("JSON 設定檔 (*.json)", "json"));
-
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = chooser.getSelectedFile();
-            actorConfigFile = selectedFile;
-            actorConfigField.setText(selectedFile.getAbsolutePath());
-            loadActors(selectedFile);
-            updateStatus();
-        }
-    }
-
     private void chooseOutputFile() {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("選擇輸出檔案");
@@ -404,69 +386,6 @@ class InputMaterialPanel extends JPanel {
                 && (header[1] & 0xFF) == 0x45
                 && (header[2] & 0xFF) == 0xDF
                 && (header[3] & 0xFF) == 0xA3;
-    }
-
-    private void loadActors(File file) {
-        if (file == null || !file.isFile()) {
-            actorConfigs = new ArrayList<>();
-            actorConfigFile = null;
-            actorConfigDirty = false;
-            refreshActorConfigView("找不到演員設定檔", false);
-            return;
-        }
-
-        if (!file.getName().toLowerCase().endsWith(".json")) {
-            actorConfigs = new ArrayList<>();
-            actorConfigFile = file;
-            actorConfigDirty = false;
-            refreshActorConfigView("請選擇 JSON 設定檔", false);
-            return;
-        }
-
-        try {
-            String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            String actorArray = JsonLite.extractActorsArray(json);
-            List<String> objects = JsonLite.splitTopLevelObjects(actorArray);
-            if (objects.isEmpty()) {
-                actorConfigs = new ArrayList<>();
-                actorConfigFile = file;
-                actorConfigDirty = false;
-                refreshActorConfigView("未找到演員設定陣列", false);
-                return;
-            }
-
-            for (String object : objects) {
-                if (!hasRequiredActorFields(object)) {
-                    actorConfigs = new ArrayList<>();
-                    actorConfigFile = file;
-                    actorConfigDirty = false;
-                    refreshActorConfigView("演員設定檔缺少必要欄位", false);
-                    return;
-                }
-            }
-
-            actorConfigs = copyActors(ActorConfigStore.load(file));
-            actorConfigFile = file;
-            actorConfigDirty = false;
-
-            if (actorConfigs.isEmpty()) {
-                refreshActorConfigView("未找到有效的演員設定", false);
-                return;
-            }
-            refreshActorConfigView(null, true);
-        } catch (IOException exception) {
-            actorConfigs = new ArrayList<>();
-            actorConfigFile = file;
-            actorConfigDirty = false;
-            refreshActorConfigView("讀取失敗：" + exception.getMessage(), false);
-        }
-    }
-
-    private boolean hasRequiredActorFields(String objectJson) {
-        return JsonLite.hasStringField(objectJson, "name")
-                && JsonLite.hasArrayField(objectJson, "assets")
-                && JsonLite.hasArrayField(objectJson, "startKeywords")
-                && JsonLite.hasArrayField(objectJson, "endKeywords");
     }
 
     private List<ActorConfigData> getEditorSeedActors() {
