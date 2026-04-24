@@ -1,6 +1,7 @@
 import java.awt.BorderLayout;
 import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
@@ -12,7 +13,9 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Image;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Adjustable;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
@@ -26,9 +29,11 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
+import javax.swing.Scrollable;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.plaf.basic.BasicScrollBarUI;
 
 public class Main {
     public static void main(String[] args) {
@@ -48,13 +53,17 @@ public class Main {
 }
 
 class VideoWorkflowFrame extends JFrame {
+    private static final int COMPACT_LAYOUT_WIDTH = 1180;
     private final InputMaterialPanel inputMaterialPanel = new InputMaterialPanel();
+    private final JPanel inputCard = createCard("1. 輸入設定", createInputPanel());
+    private final JPanel automationCard = createCard("2. 自動化設定", createAutomationPanel());
+    private final JPanel logCard = createCard("3. 日誌", createLogPanel());
     private JButton startButton;
 
     VideoWorkflowFrame() {
         super("影片自動化流程工具 - Ver1.1");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setMinimumSize(new Dimension(980, 680));
+        setMinimumSize(new Dimension(760, 560));
         setIconImage(AppIconFactory.createAppIconImage(256));
         setLocationRelativeTo(null);
 
@@ -63,11 +72,12 @@ class VideoWorkflowFrame extends JFrame {
         root.setBorder(BorderFactory.createEmptyBorder(26, 30, 30, 30));
 
         root.add(createHeader(), BorderLayout.NORTH);
-        root.add(createMainPanel(), BorderLayout.CENTER);
+        root.add(createMainScrollPane(), BorderLayout.CENTER);
         root.add(createStatusPanel(), BorderLayout.SOUTH);
 
         setContentPane(root);
         pack();
+        fitWindowToScreen();
     }
 
     private JPanel createHeader() {
@@ -113,6 +123,22 @@ class VideoWorkflowFrame extends JFrame {
     }
 
     // 導入輸入Class項目
+    private JScrollPane createMainScrollPane() {
+        ResponsiveMainPanel panel = new ResponsiveMainPanel(
+                COMPACT_LAYOUT_WIDTH,
+                inputCard,
+                automationCard,
+                logCard);
+        JScrollPane scrollPane = new JScrollPane(panel);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.setOpaque(false);
+        scrollPane.getViewport().setOpaque(false);
+        scrollPane.getVerticalScrollBar().setUnitIncrement(18);
+        scrollPane.getHorizontalScrollBar().setUnitIncrement(18);
+        styleScrollPane(scrollPane);
+        return scrollPane;
+    }
+
     private JPanel createInputPanel() {
         return inputMaterialPanel;
     }
@@ -163,6 +189,7 @@ class VideoWorkflowFrame extends JFrame {
 
         JScrollPane scrollPane = new JScrollPane(log);
         scrollPane.setBorder(BorderFactory.createLineBorder(new Color(69, 85, 80)));
+        styleScrollPane(scrollPane);
         return scrollPane;
     }
 
@@ -221,6 +248,196 @@ class VideoWorkflowFrame extends JFrame {
         JPanel panel = new JPanel(layout);
         panel.setOpaque(false);
         return panel;
+    }
+
+    private void styleScrollPane(JScrollPane scrollPane) {
+        scrollPane.getVerticalScrollBar().setOpaque(false);
+        scrollPane.getHorizontalScrollBar().setOpaque(false);
+        scrollPane.getVerticalScrollBar().setUI(new MinimalScrollBarUI());
+        scrollPane.getHorizontalScrollBar().setUI(new MinimalScrollBarUI());
+    }
+
+    private void fitWindowToScreen() {
+        Rectangle bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        Dimension minimum = getMinimumSize();
+        Dimension packed = getSize();
+
+        int maxWidth = Math.max(minimum.width, Math.min(bounds.width - 48, (int) Math.round(bounds.width * 0.9)));
+        int maxHeight = Math.max(minimum.height, Math.min(bounds.height - 40, (int) Math.round(bounds.height * 0.84)));
+
+        int targetWidth = Math.min(Math.max(packed.width, minimum.width), maxWidth);
+        int targetHeight = Math.min(Math.max(packed.height, minimum.height), maxHeight);
+
+        setSize(targetWidth, targetHeight);
+        setLocation(
+                bounds.x + Math.max((bounds.width - targetWidth) / 2, 0),
+                bounds.y + Math.max((bounds.height - targetHeight) / 2, 0));
+    }
+}
+
+class ResponsiveMainPanel extends JPanel implements Scrollable {
+    private final int compactLayoutWidth;
+    private final Component inputCard;
+    private final Component automationCard;
+    private final Component logCard;
+    private boolean compactLayout;
+
+    ResponsiveMainPanel(int compactLayoutWidth, Component inputCard, Component automationCard, Component logCard) {
+        super(new GridBagLayout());
+        this.compactLayoutWidth = compactLayoutWidth;
+        this.inputCard = inputCard;
+        this.automationCard = automationCard;
+        this.logCard = logCard;
+        setOpaque(false);
+        rebuildLayout(true);
+    }
+
+    @Override
+    public void doLayout() {
+        rebuildLayout(false);
+        super.doLayout();
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+        return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+        return 24;
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+        return Math.max(visibleRect.height - 48, 48);
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+        return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+        return false;
+    }
+
+    private void rebuildLayout(boolean force) {
+        int availableWidth = getWidth();
+        boolean shouldCompact = availableWidth > 0 && availableWidth < compactLayoutWidth;
+        if (!force && shouldCompact == compactLayout) {
+            return;
+        }
+
+        compactLayout = shouldCompact;
+        removeAll();
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(8, 8, 8, 8);
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        gbc.weightx = 1;
+        gbc.weighty = 0;
+
+        if (compactLayout) {
+            add(inputCard, gbc);
+
+            gbc.gridy = 1;
+            add(automationCard, gbc);
+
+            gbc.gridy = 2;
+            gbc.weighty = 1;
+            add(logCard, gbc);
+        } else {
+            gbc.weightx = 0.58;
+            gbc.weighty = 1;
+            add(inputCard, gbc);
+
+            gbc.gridx = 1;
+            gbc.weightx = 0.42;
+            add(automationCard, gbc);
+
+            gbc.gridx = 0;
+            gbc.gridy = 1;
+            gbc.gridwidth = 2;
+            gbc.weightx = 1;
+            gbc.weighty = 0.75;
+            add(logCard, gbc);
+        }
+
+        revalidate();
+        repaint();
+    }
+}
+
+class MinimalScrollBarUI extends BasicScrollBarUI {
+    private static final Dimension ZERO_BUTTON_SIZE = new Dimension(0, 0);
+    private static final Color THUMB = new Color(109, 84, 64, 170);
+    private static final Color THUMB_HOVER = new Color(129, 99, 74, 210);
+    private static final Color TRACK = new Color(255, 248, 233, 70);
+
+    @Override
+    protected JButton createDecreaseButton(int orientation) {
+        return createZeroButton();
+    }
+
+    @Override
+    protected JButton createIncreaseButton(int orientation) {
+        return createZeroButton();
+    }
+
+    @Override
+    protected void paintTrack(Graphics graphics, javax.swing.JComponent component, Rectangle trackBounds) {
+        Graphics2D g2 = (Graphics2D) graphics.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(TRACK);
+        g2.fillRoundRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height, 10, 10);
+        g2.dispose();
+    }
+
+    @Override
+    protected void paintThumb(Graphics graphics, javax.swing.JComponent component, Rectangle thumbBounds) {
+        if (thumbBounds.isEmpty() || !scrollbar.isEnabled()) {
+            return;
+        }
+
+        Graphics2D g2 = (Graphics2D) graphics.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(isThumbRollover() ? THUMB_HOVER : THUMB);
+
+        int inset = 2;
+        int arc = 10;
+        if (scrollbar.getOrientation() == Adjustable.VERTICAL) {
+            g2.fillRoundRect(
+                    thumbBounds.x + inset,
+                    thumbBounds.y + inset,
+                    Math.max(thumbBounds.width - inset * 2, 6),
+                    Math.max(thumbBounds.height - inset * 2, 18),
+                    arc,
+                    arc);
+        } else {
+            g2.fillRoundRect(
+                    thumbBounds.x + inset,
+                    thumbBounds.y + inset,
+                    Math.max(thumbBounds.width - inset * 2, 18),
+                    Math.max(thumbBounds.height - inset * 2, 6),
+                    arc,
+                    arc);
+        }
+        g2.dispose();
+    }
+
+    private JButton createZeroButton() {
+        JButton button = new JButton();
+        button.setPreferredSize(ZERO_BUTTON_SIZE);
+        button.setMinimumSize(ZERO_BUTTON_SIZE);
+        button.setMaximumSize(ZERO_BUTTON_SIZE);
+        button.setOpaque(false);
+        button.setFocusable(false);
+        button.setBorder(BorderFactory.createEmptyBorder());
+        return button;
     }
 }
 
