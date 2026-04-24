@@ -8,8 +8,8 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
-import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.PrintWriter;
@@ -31,6 +31,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -103,9 +104,8 @@ class VideoWorkflowFrame extends JFrame {
         this.dependencyStatus = dependencyStatus;
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setMinimumSize(new Dimension(900, 720));
+        setMinimumSize(new Dimension(860, 620));
         setIconImage(AppIconFactory.createAppIconImage(256));
-        setLocationRelativeTo(null);
 
         JPanel root = new GradientPanel();
         root.setLayout(new BorderLayout(16, 16));
@@ -119,6 +119,17 @@ class VideoWorkflowFrame extends JFrame {
         announceDependencyStatus();
         syncStartButtonState();
         pack();
+        fitWindowToScreen();
+        setLocationRelativeTo(null);
+    }
+
+    private void fitWindowToScreen() {
+        Rectangle screenBounds = GraphicsEnvironment
+                .getLocalGraphicsEnvironment()
+                .getMaximumWindowBounds();
+        int width = Math.min(Math.max(getWidth(), 860), Math.max(860, screenBounds.width - 80));
+        int height = Math.min(Math.max(getHeight(), 620), Math.max(620, screenBounds.height - 80));
+        setSize(width, height);
     }
 
     private JPanel createHeader() {
@@ -148,15 +159,25 @@ class VideoWorkflowFrame extends JFrame {
         return scrollPane;
     }
 
-    private JPanel createCenterPanel() {
-        JPanel panel = new JPanel();
-        panel.setOpaque(false);
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+    private java.awt.Component createCenterPanel() {
+        JPanel leftPanel = new JPanel();
+        leftPanel.setOpaque(false);
+        leftPanel.setLayout(new BoxLayout(leftPanel, BoxLayout.Y_AXIS));
+        leftPanel.add(createCard("1. 輸入設定", inputMaterialPanel));
+        leftPanel.add(createCard("2. 執行控制", createAutomationPanel()));
 
-        panel.add(createCard("1. 輸入設定", inputMaterialPanel));
-        panel.add(createCard("2. 執行控制", createAutomationPanel()));
-        panel.add(createCard("3. 日誌", createLogPanel()));
-        return panel;
+        JPanel rightPanel = new JPanel(new BorderLayout());
+        rightPanel.setOpaque(false);
+        rightPanel.add(createCard("3. 日誌", createLogPanel()), BorderLayout.CENTER);
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightPanel);
+        splitPane.setOpaque(false);
+        splitPane.setBorder(BorderFactory.createEmptyBorder());
+        splitPane.setResizeWeight(0.58);
+        splitPane.setContinuousLayout(true);
+        splitPane.setDividerSize(10);
+        splitPane.setEnabled(false);
+        return splitPane;
     }
 
     private JPanel createAutomationPanel() {
@@ -194,7 +215,7 @@ class VideoWorkflowFrame extends JFrame {
 
         JScrollPane scrollPane = new JScrollPane(logArea);
         scrollPane.setBorder(BorderFactory.createLineBorder(new Color(69, 85, 80)));
-        scrollPane.setPreferredSize(new Dimension(760, 260));
+        scrollPane.setPreferredSize(new Dimension(420, 180));
         return scrollPane;
     }
 

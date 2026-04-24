@@ -6,8 +6,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.swing.SwingWorker;
 
 class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
@@ -289,18 +292,6 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
         return runProcess(Arrays.asList("cmd.exe", "/d", "/s", "/c", wrapped));
     }
 
-    private void ensureDependencies(DependencyManager dependencyManager) {
-        publish(PipelineEvent.log("開始檢查 FFmpeg / FFprobe..."));
-        if (dependencyManager.checkFFmpeg()) {
-            publish(PipelineEvent.log("已找到 FFmpeg / FFprobe。"));
-            return;
-        }
-        throw new IllegalStateException(
-                "找不到 ffmpeg / ffprobe。"
-                        + "\n請先安裝 FFmpeg 並加入系統 PATH，"
-                        + "\n或將 ffmpeg.exe / ffprobe.exe 放到專案的 tools 資料夾。");
-    }
-
     private void autoPrepareDependencies(DependencyManager dependencyManager) {
         publish(PipelineEvent.log("開始檢查並自動補齊 FFmpeg / Whisper 依賴..."));
         DependencyManager.DependencyStatus status = dependencyManager.ensureDependencies(true, "base", true);
@@ -379,6 +370,942 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
         CommandResult(int exitCode, String output) {
             this.exitCode = exitCode;
             this.output = output == null ? "" : output;
+        }
+    }
+}
+
+class ProcessingRequest {
+    final File previewVideo;
+    final File mainVideo;
+    final File outputVideo;
+    final ActorConfigData actor;
+
+    ProcessingRequest(File previewVideo, File mainVideo, File outputVideo, ActorConfigData actor) {
+        this.previewVideo = previewVideo;
+        this.mainVideo = mainVideo;
+        this.outputVideo = outputVideo;
+        this.actor = actor;
+    }
+}
+
+class PipelineEvent {
+    final String status;
+    final int progress;
+    final String logLine;
+
+    private PipelineEvent(String status, int progress, String logLine) {
+        this.status = status;
+        this.progress = progress;
+        this.logLine = logLine;
+    }
+
+    static PipelineEvent status(String status, int progress) {
+        return new PipelineEvent(status, progress, null);
+    }
+
+    static PipelineEvent log(String line) {
+        return new PipelineEvent(null, -1, line);
+    }
+}
+
+class TranscriptionSegment {
+    final double start;
+    final double end;
+    final String text;
+
+    TranscriptionSegment(double start, double end, String text) {
+        this.start = start;
+        this.end = end;
+        this.text = text == null ? "" : text;
+    }
+}
+
+class TranscriptionAnalyzer {
+    private final List<TranscriptionSegment> segments = new ArrayList<>();
+
+    void setSegments(List<TranscriptionSegment> newSegments) {
+        segments.clear();
+        if (newSegments != null) {
+            segments.addAll(newSegments);
+        }
+    }
+
+    boolean parseJson(String jsonContent) {
+        segments.clear();
+        if (jsonContent == null || jsonContent.trim().isEmpty()) {
+            return false;
+        }
+
+        String transcriptionArray = resolveTranscriptionArray(jsonContent);
+        if (transcriptionArray == null) {
+            return false;
+        }
+
+        List<String> objects = splitTopLevelObjects(transcriptionArray);
+        for (String object : objects) {
+            String text = readStringField(object, "text", "");
+            if (text.isEmpty() || "[BLANK_AUDIO]".equals(text)) {
+                continue;
+            }
+
+            double fromMs = readNumberField(object, "from", Double.NaN);
+            double toMs = readNumberField(object, "to", Double.NaN);
+            if (Double.isNaN(fromMs) || Double.isNaN(toMs)) {
+                String offsets = readObjectFieldRaw(object, "offsets");
+                if (offsets != null) {
+                    if (Double.isNaN(fromMs)) {
+                        fromMs = readNumberField(offsets, "from", Double.NaN);
+                    }
+                    if (Double.isNaN(toMs)) {
+                        toMs = readNumberField(offsets, "to", Double.NaN);
+                    }
+                }
+            }
+
+            if (Double.isNaN(fromMs) || Double.isNaN(toMs)) {
+                continue;
+            }
+
+            segments.add(new TranscriptionSegment(fromMs / 1000.0, toMs / 1000.0, text));
+        }
+        return !segments.isEmpty();
+    }
+
+    boolean parseSrt(String srtContent) {
+        segments.clear();
+        if (srtContent == null || srtContent.trim().isEmpty()) {
+            return false;
+        }
+
+        String normalized = srtContent.replace("\r\n", "\n").replace('\r', '\n');
+        String[] blocks = normalized.split("\n\\s*\n");
+        Pattern timePattern = Pattern.compile(
+                "(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})\\s*-->\\s*(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})");
+
+        for (String block : blocks) {
+            String[] lines = block.trim().split("\n");
+            if (lines.length < 2) {
+                continue;
+            }
+
+            int timeLineIndex = lines[0].contains("-->") ? 0 : 1;
+            if (timeLineIndex >= lines.length) {
+                continue;
+            }
+
+            Matcher matcher = timePattern.matcher(lines[timeLineIndex]);
+            if (!matcher.find()) {
+                continue;
+            }
+
+            double start = parseSrtTime(matcher.group(1));
+            double end = parseSrtTime(matcher.group(2));
+            if (start < 0 || end < 0) {
+                continue;
+            }
+
+            StringBuilder textBuilder = new StringBuilder();
+            for (int i = timeLineIndex + 1; i < lines.length; i++) {
+                if (!lines[i].trim().isEmpty()) {
+                    if (textBuilder.length() > 0) {
+                        textBuilder.append(' ');
+                    }
+                    textBuilder.append(lines[i].trim());
+                }
+            }
+
+            String text = textBuilder.toString();
+            if (!text.isEmpty()) {
+                segments.add(new TranscriptionSegment(start, end, text));
+            }
+        }
+
+        return !segments.isEmpty();
+    }
+
+    List<TranscriptionSegment> getSegments() {
+        return Collections.unmodifiableList(segments);
+    }
+
+    double findStartKeyword() {
+        return findStartKeyword(Arrays.asList("3", "2"));
+    }
+
+    double findStartKeyword(List<String> keywords) {
+        List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("3", "2"));
+        double lastEnd = -1.0;
+        for (TranscriptionSegment segment : segments) {
+            double duration = segment.end - segment.start;
+            if (duration > 5.0) {
+                continue;
+            }
+            for (String keyword : resolvedKeywords) {
+                if (segment.text.contains(keyword)) {
+                    lastEnd = segment.end;
+                }
+            }
+        }
+        return lastEnd < 0.0 ? 0.0 : lastEnd;
+    }
+
+    double findEndKeyword() {
+        return findEndKeyword(Arrays.asList("掰掰", "Bye"));
+    }
+
+    double findEndKeyword(List<String> keywords) {
+        List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("掰掰", "Bye"));
+        double lastTimestamp = 0.0;
+        for (TranscriptionSegment segment : segments) {
+            for (String keyword : resolvedKeywords) {
+                if (segment.text.contains(keyword)) {
+                    lastTimestamp = segment.start;
+                }
+            }
+        }
+        return lastTimestamp;
+    }
+
+    private List<String> resolveKeywords(List<String> keywords, List<String> fallback) {
+        if (keywords == null || keywords.isEmpty()) {
+            return fallback;
+        }
+        return keywords;
+    }
+
+    private String resolveTranscriptionArray(String jsonContent) {
+        String trimmed = jsonContent.trim();
+        if (trimmed.startsWith("[")) {
+            return trimmed;
+        }
+
+        String transcription = readArrayFieldRaw(trimmed, "transcription");
+        if (transcription != null) {
+            return transcription;
+        }
+
+        String resultObject = readObjectFieldRaw(trimmed, "result");
+        if (resultObject != null) {
+            return readArrayFieldRaw(resultObject, "transcription");
+        }
+
+        return null;
+    }
+
+    private List<String> splitTopLevelObjects(String arrayJson) {
+        List<String> objects = new ArrayList<>();
+        int start = arrayJson.indexOf('[');
+        int end = arrayJson.lastIndexOf(']');
+        if (start < 0 || end <= start) {
+            return objects;
+        }
+
+        String body = arrayJson.substring(start + 1, end);
+        int depth = 0;
+        int objectStart = -1;
+        boolean inString = false;
+        boolean escaping = false;
+
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (escaping) {
+                escaping = false;
+                continue;
+            }
+            if (inString && c == '\\') {
+                escaping = true;
+                continue;
+            }
+            if (c == '"') {
+                inString = !inString;
+                continue;
+            }
+            if (inString) {
+                continue;
+            }
+
+            if (c == '{') {
+                if (depth == 0) {
+                    objectStart = i;
+                }
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0 && objectStart >= 0) {
+                    objects.add(body.substring(objectStart, i + 1));
+                    objectStart = -1;
+                }
+            }
+        }
+        return objects;
+    }
+
+    private String readStringField(String objectJson, String field, String fallback) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+        Matcher matcher = pattern.matcher(objectJson);
+        return matcher.find() ? unescape(matcher.group(1)) : fallback;
+    }
+
+    private double readNumberField(String objectJson, String field, double fallback) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
+        Matcher matcher = pattern.matcher(objectJson);
+        if (!matcher.find()) {
+            return fallback;
+        }
+        try {
+            return Double.parseDouble(matcher.group(1));
+        } catch (NumberFormatException exception) {
+            return fallback;
+        }
+    }
+
+    private String readArrayFieldRaw(String objectJson, String field) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:");
+        Matcher matcher = pattern.matcher(objectJson);
+        if (!matcher.find()) {
+            return null;
+        }
+        int start = objectJson.indexOf('[', matcher.end());
+        if (start < 0) {
+            return null;
+        }
+        int end = findMatchingBracket(objectJson, start, '[', ']');
+        return end < 0 ? null : objectJson.substring(start, end + 1);
+    }
+
+    private String readObjectFieldRaw(String objectJson, String field) {
+        Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:");
+        Matcher matcher = pattern.matcher(objectJson);
+        if (!matcher.find()) {
+            return null;
+        }
+        int start = objectJson.indexOf('{', matcher.end());
+        if (start < 0) {
+            return null;
+        }
+        int end = findMatchingBracket(objectJson, start, '{', '}');
+        return end < 0 ? null : objectJson.substring(start, end + 1);
+    }
+
+    private int findMatchingBracket(String text, int start, char open, char close) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaping = false;
+        for (int i = start; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (escaping) {
+                escaping = false;
+                continue;
+            }
+            if (inString && c == '\\') {
+                escaping = true;
+                continue;
+            }
+            if (c == '"') {
+                inString = !inString;
+                continue;
+            }
+            if (inString) {
+                continue;
+            }
+            if (c == open) {
+                depth++;
+            } else if (c == close) {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private String unescape(String value) {
+        StringBuilder builder = new StringBuilder();
+        boolean escaping = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (escaping) {
+                switch (c) {
+                    case 'n':
+                        builder.append('\n');
+                        break;
+                    case 'r':
+                        builder.append('\r');
+                        break;
+                    case 't':
+                        builder.append('\t');
+                        break;
+                    case '\\':
+                        builder.append('\\');
+                        break;
+                    case '"':
+                        builder.append('"');
+                        break;
+                    default:
+                        builder.append(c);
+                        break;
+                }
+                escaping = false;
+            } else if (c == '\\') {
+                escaping = true;
+            } else {
+                builder.append(c);
+            }
+        }
+        if (escaping) {
+            builder.append('\\');
+        }
+        return builder.toString();
+    }
+
+    private double parseSrtTime(String value) {
+        String normalized = value.replace(',', '.');
+        String[] parts = normalized.split(":");
+        if (parts.length != 3) {
+            return -1.0;
+        }
+        try {
+            double hours = Double.parseDouble(parts[0]);
+            double minutes = Double.parseDouble(parts[1]);
+            double seconds = Double.parseDouble(parts[2]);
+            return hours * 3600.0 + minutes * 60.0 + seconds;
+        } catch (NumberFormatException exception) {
+            return -1.0;
+        }
+    }
+}
+
+class SilenceInterval {
+    final double start;
+    final double end;
+    final double duration;
+
+    SilenceInterval(double start, double end, double duration) {
+        this.start = start;
+        this.end = end;
+        this.duration = duration;
+    }
+}
+
+class SilenceDetector {
+    private static final Pattern START_PATTERN = Pattern.compile("silence_start:\\s*([\\d.]+)");
+    private static final Pattern END_PATTERN = Pattern.compile("silence_end:\\s*([\\d.]+)\\s*\\|\\s*silence_duration:\\s*([\\d.]+)");
+
+    private final double noiseThreshold;
+    private final double minDuration;
+    private final List<SilenceInterval> intervals = new ArrayList<>();
+
+    SilenceDetector() {
+        this(-40.0, 0.2);
+    }
+
+    SilenceDetector(double noiseThreshold, double minDuration) {
+        this.noiseThreshold = noiseThreshold;
+        this.minDuration = minDuration;
+    }
+
+    boolean parseLog(String ffmpegLog) {
+        intervals.clear();
+        if (ffmpegLog == null || ffmpegLog.isEmpty()) {
+            return false;
+        }
+
+        String[] lines = ffmpegLog.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+        double currentStart = -1.0;
+
+        for (String line : lines) {
+            Matcher startMatcher = START_PATTERN.matcher(line);
+            if (startMatcher.find()) {
+                currentStart = parseDouble(startMatcher.group(1), -1.0);
+                continue;
+            }
+
+            Matcher endMatcher = END_PATTERN.matcher(line);
+            if (endMatcher.find() && currentStart >= 0.0) {
+                double end = parseDouble(endMatcher.group(1), -1.0);
+                double duration = parseDouble(endMatcher.group(2), -1.0);
+                if (end >= 0.0 && duration >= 0.0) {
+                    if (duration >= minDuration) {
+                        intervals.add(new SilenceInterval(currentStart, end, duration));
+                    }
+                }
+                currentStart = -1.0;
+            }
+        }
+
+        return !intervals.isEmpty();
+    }
+
+    double getFirstNonSilentPointAfter(double timestamp) {
+        return getFirstNonSilentPointAfter(timestamp, -0.2);
+    }
+
+    double getFirstNonSilentPointAfter(double timestamp, double padding) {
+        if (intervals.isEmpty()) {
+            return timestamp;
+        }
+        for (SilenceInterval interval : intervals) {
+            if (interval.end > (timestamp + 0.05)) {
+                return Math.max(0.0, interval.end - 0.05);
+            }
+        }
+        return timestamp;
+    }
+
+    double getLastNonSilentPointBefore(double timestamp, double minBound) {
+        return getLastNonSilentPointBefore(timestamp, minBound, 0.2);
+    }
+
+    double getLastNonSilentPointBefore(double timestamp, double minBound, double padding) {
+        if (intervals.isEmpty()) {
+            return timestamp;
+        }
+
+        double lastPoint = timestamp;
+        for (SilenceInterval interval : intervals) {
+            if (interval.start < timestamp && interval.start > minBound) {
+                lastPoint = interval.start;
+            }
+        }
+        return Math.max(minBound, lastPoint + 0.2);
+    }
+
+    List<SilenceInterval> getSilenceIntervals() {
+        return Collections.unmodifiableList(intervals);
+    }
+
+    double getNoiseThreshold() {
+        return noiseThreshold;
+    }
+
+    double getMinDuration() {
+        return minDuration;
+    }
+
+    private double parseDouble(String text, double fallback) {
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException exception) {
+            return fallback;
+        }
+    }
+}
+
+class CommandBuilder {
+    private static final int PLACEMENT_BEFORE_PREVIEW = 0;
+    private static final int PLACEMENT_BEFORE_MAIN = 1;
+    private static final int PLACEMENT_AFTER_MAIN = 2;
+    private static final int PLACEMENT_ALWAYS_ON_TOP = 3;
+    private static final int PLACEMENT_DURING_PREVIEW = 4;
+    private static final int PLACEMENT_DURING_MAIN = 5;
+    private static final int PLACEMENT_CUSTOM = 6;
+
+    private static final int TYPE_MEDIA = 0;
+
+    private String previewPath;
+    private ClipTime previewTrim = new ClipTime(0.0, 0.0);
+
+    private String mainPath;
+    private ClipTime mainTrim = new ClipTime(0.0, 0.0);
+
+    private List<AssetConfigData> assets = new ArrayList<>();
+    private String outputPath;
+    private String encoder = "h264_nvenc";
+    private String ffmpegExe = "ffmpeg";
+
+    void setPreview(String path, double start, double end) {
+        previewPath = path;
+        previewTrim = new ClipTime(start, end);
+    }
+
+    void setMainVideo(String path, double start, double end) {
+        mainPath = path;
+        mainTrim = new ClipTime(start, end);
+    }
+
+    void setActorAssets(List<AssetConfigData> assetList) {
+        assets = new ArrayList<>();
+        if (assetList == null) {
+            return;
+        }
+        for (AssetConfigData asset : assetList) {
+            assets.add(asset.copy());
+        }
+    }
+
+    void setOutput(String path) {
+        outputPath = path;
+    }
+
+    void setEncoder(String value) {
+        if (value != null && !value.trim().isEmpty()) {
+            encoder = value;
+        }
+    }
+
+    void setExecutable(String path) {
+        if (path != null && !path.trim().isEmpty()) {
+            ffmpegExe = path;
+        }
+    }
+
+    String build() {
+        if (mainPath == null || mainPath.trim().isEmpty()) {
+            return "Error: No main video.";
+        }
+
+        StringBuilder command = new StringBuilder();
+        command.append("\"").append(sanitizePath(ffmpegExe)).append("\" -y ");
+
+        boolean useGpu = "h264_nvenc".equals(encoder);
+        if (useGpu) {
+            command.append("-hwaccel cuda -hwaccel_device 0 ");
+        }
+
+        int previewIndex = -1;
+        int mainIndex = -1;
+        List<Integer> assetIndices = new ArrayList<>();
+        int currentInputIndex = 0;
+
+        if (notBlank(previewPath)) {
+            command.append("-i \"").append(sanitizePath(previewPath)).append("\" ");
+            previewIndex = currentInputIndex++;
+        }
+
+        command.append("-i \"").append(sanitizePath(mainPath)).append("\" ");
+        mainIndex = currentInputIndex++;
+
+        for (AssetConfigData asset : assets) {
+            if (asset.enabled && asset.type == TYPE_MEDIA && notBlank(asset.path)) {
+                boolean isImage = isImage(asset.path);
+                if (isImage && asset.placement != PLACEMENT_ALWAYS_ON_TOP) {
+                    command.append("-loop 1 -t 3 ");
+                }
+                command.append("-i \"").append(sanitizePath(asset.path)).append("\" ");
+                assetIndices.add(currentInputIndex++);
+            } else {
+                assetIndices.add(-1);
+            }
+        }
+
+        command.append("-filter_complex \"");
+
+        List<PadPair> pads = new ArrayList<>();
+        addSequentialAssets(command, pads, assetIndices, PLACEMENT_BEFORE_PREVIEW);
+
+        if (previewIndex != -1) {
+            String previewVideoBase = "pvv_base";
+            String previewAudio = "pva";
+            command.append("[").append(previewIndex).append(":v]trim=start=")
+                    .append(formatTime(previewTrim.start)).append(":end=")
+                    .append(formatTime(previewTrim.end)).append(",setpts=PTS-STARTPTS,")
+                    .append("scale=1920:1080:force_original_aspect_ratio=decrease,")
+                    .append("pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[")
+                    .append(previewVideoBase).append("];");
+
+            command.append("[").append(previewIndex).append(":a]atrim=start=")
+                    .append(formatTime(previewTrim.start)).append(":end=")
+                    .append(formatTime(previewTrim.end)).append(",asetpts=PTS-STARTPTS,")
+                    .append("aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[")
+                    .append(previewAudio).append("];");
+
+            String currentVideo = previewVideoBase;
+            int previewOverlayIndex = 0;
+            for (int i = 0; i < assets.size(); i++) {
+                AssetConfigData asset = assets.get(i);
+                if (!asset.enabled || asset.placement != PLACEMENT_DURING_PREVIEW) {
+                    continue;
+                }
+
+                String nextVideo = "pv_ov" + previewOverlayIndex++;
+                if (asset.type == TYPE_MEDIA) {
+                    if (assetIndices.get(i) == -1) {
+                        continue;
+                    }
+                    boolean isImage = isImage(asset.path);
+                    String overlaySource = "pv_ovs" + previewOverlayIndex;
+                    command.append("[").append(assetIndices.get(i)).append(":v]setsar=1[")
+                            .append(overlaySource).append("];");
+                    command.append("[").append(currentVideo).append("][").append(overlaySource)
+                            .append("]overlay=x=").append(asset.x).append("-w/2:y=").append(asset.y).append("-h/2")
+                            .append(enableClause(asset));
+                    if (!isImage) {
+                        command.append(":shortest=1");
+                    }
+                    command.append("[").append(nextVideo).append("];");
+                } else {
+                    command.append("[").append(currentVideo).append("]drawtext=text='")
+                            .append(sanitizeDrawText(asset.text)).append("'")
+                            .append(fontFileArg(asset.path)).append(":fontsize=")
+                            .append(asset.fontSize)
+                            .append(":fontcolor=white:x=").append(asset.x).append("-text_w/2:y=")
+                            .append(asset.y).append("-text_h/2")
+                            .append(enableClause(asset))
+                            .append("[").append(nextVideo).append("];");
+                }
+                currentVideo = nextVideo;
+            }
+            pads.add(new PadPair(currentVideo, previewAudio));
+        }
+
+        addSequentialAssets(command, pads, assetIndices, PLACEMENT_BEFORE_MAIN);
+
+        String mainVideoBase = "mvv_base";
+        String mainAudio = "mva";
+        command.append("[").append(mainIndex).append(":v]trim=start=")
+                .append(formatTime(mainTrim.start)).append(":end=")
+                .append(formatTime(mainTrim.end)).append(",setpts=PTS-STARTPTS,")
+                .append("scale=1920:1080:force_original_aspect_ratio=decrease,")
+                .append("pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[")
+                .append(mainVideoBase).append("];");
+        command.append("[").append(mainIndex).append(":a]atrim=start=")
+                .append(formatTime(mainTrim.start)).append(":end=")
+                .append(formatTime(mainTrim.end)).append(",asetpts=PTS-STARTPTS,")
+                .append("aresample=async=1:min_comp=0.01,aformat=sample_rates=48000:channel_layouts=stereo[")
+                .append(mainAudio).append("];");
+
+        String currentMainVideo = mainVideoBase;
+        int mainOverlayIndex = 0;
+        for (int i = 0; i < assets.size(); i++) {
+            AssetConfigData asset = assets.get(i);
+            if (!asset.enabled || (asset.placement != PLACEMENT_DURING_MAIN && asset.placement != PLACEMENT_CUSTOM)) {
+                continue;
+            }
+
+            String nextVideo = "mv_ov" + mainOverlayIndex++;
+            if (asset.type == TYPE_MEDIA) {
+                if (assetIndices.get(i) == -1) {
+                    continue;
+                }
+                boolean isImage = isImage(asset.path);
+                String overlaySource = "mv_ovs" + mainOverlayIndex;
+                command.append("[").append(assetIndices.get(i)).append(":v]setsar=1[").append(overlaySource).append("];");
+                command.append("[").append(currentMainVideo).append("][").append(overlaySource)
+                        .append("]overlay=x=").append(asset.x).append("-w/2:y=").append(asset.y).append("-h/2")
+                        .append(enableClause(asset));
+                if (!isImage) {
+                    command.append(":shortest=1");
+                }
+                command.append("[").append(nextVideo).append("];");
+            } else {
+                command.append("[").append(currentMainVideo).append("]drawtext=text='")
+                        .append(sanitizeDrawText(asset.text)).append("'")
+                        .append(fontFileArg(asset.path)).append(":fontsize=")
+                        .append(asset.fontSize)
+                        .append(":fontcolor=white:x=").append(asset.x).append("-text_w/2:y=")
+                        .append(asset.y).append("-text_h/2")
+                        .append(enableClause(asset))
+                        .append("[").append(nextVideo).append("];");
+            }
+            currentMainVideo = nextVideo;
+        }
+        pads.add(new PadPair(currentMainVideo, mainAudio));
+
+        addSequentialAssets(command, pads, assetIndices, PLACEMENT_AFTER_MAIN);
+
+        for (PadPair pair : pads) {
+            command.append("[").append(pair.videoPad).append("][").append(pair.audioPad).append("]");
+        }
+        command.append("concat=n=").append(pads.size()).append(":v=1:a=1[conV][conA];");
+
+        String finalVideo = "conV";
+        int topIndex = 0;
+        for (int i = 0; i < assets.size(); i++) {
+            AssetConfigData asset = assets.get(i);
+            if (!asset.enabled || asset.placement != PLACEMENT_ALWAYS_ON_TOP) {
+                continue;
+            }
+
+            String nextVideo = "topv" + topIndex;
+            if (asset.type == TYPE_MEDIA) {
+                if (assetIndices.get(i) == -1) {
+                    continue;
+                }
+                boolean isImage = isImage(asset.path);
+                String overlaySource = "ovsrc" + topIndex;
+                command.append("[").append(assetIndices.get(i)).append(":v]setsar=1[").append(overlaySource).append("];");
+                command.append("[").append(finalVideo).append("][").append(overlaySource)
+                        .append("]overlay=x=").append(asset.x).append("-w/2:y=").append(asset.y).append("-h/2")
+                        .append(enableClause(asset));
+                if (!isImage) {
+                    command.append(":shortest=1");
+                }
+                command.append("[").append(nextVideo).append("];");
+            } else {
+                command.append("[").append(finalVideo).append("]drawtext=text='")
+                        .append(sanitizeDrawText(asset.text)).append("'")
+                        .append(fontFileArg(asset.path)).append(":fontsize=")
+                        .append(asset.fontSize)
+                        .append(":fontcolor=white:x=").append(asset.x).append("-text_w/2:y=")
+                        .append(asset.y).append("-text_h/2")
+                        .append(enableClause(asset))
+                        .append("[").append(nextVideo).append("];");
+            }
+            finalVideo = nextVideo;
+            topIndex++;
+        }
+
+        command.append("[conA]loudnorm=I=-16[afin]\" ");
+        command.append("-map \"[").append(finalVideo).append("]\" -map \"[afin]\" ");
+
+        if (useGpu) {
+            command.append("-c:v h264_nvenc -preset p1 -tune hq -rc vbr -b:v 8M -maxrate:v 12M ")
+                    .append("-bufsize:v 12M -spatial-aq 1 ");
+        } else {
+            command.append("-c:v libx264 -preset veryfast -b:v 8M ");
+        }
+
+        command.append("-pix_fmt yuv420p \"").append(sanitizePath(outputPath)).append("\"");
+        return command.toString();
+    }
+
+    private void addSequentialAssets(StringBuilder command,
+                                     List<PadPair> pads,
+                                     List<Integer> assetIndices,
+                                     int placement) {
+        for (int i = 0; i < assets.size(); i++) {
+            AssetConfigData asset = assets.get(i);
+            if (!asset.enabled || asset.placement != placement) {
+                continue;
+            }
+            if (asset.type == TYPE_MEDIA && assetIndices.get(i) == -1) {
+                continue;
+            }
+
+            String videoPad = "v_as" + i;
+            String audioPad = "a_as" + i;
+
+            if (asset.type == TYPE_MEDIA) {
+                String scaledVideo = "sv" + i;
+                String bgVideo = "bgv" + i;
+                command.append("[").append(assetIndices.get(i)).append(":v]scale=1920:1080:force_original_aspect_ratio=decrease,")
+                        .append("setsar=1[").append(scaledVideo).append("];");
+                command.append("color=c=black:s=1920x1080:r=30[").append(bgVideo).append("];");
+                command.append("[").append(bgVideo).append("][").append(scaledVideo).append("]overlay=x=")
+                        .append(asset.x).append("-w/2:y=").append(asset.y).append("-h/2:shortest=1");
+
+                if (asset.fadeIn > 0.01f) {
+                    command.append(",fade=t=in:st=0:d=").append(asset.fadeIn);
+                }
+                if (asset.fadeOut > 0.01f) {
+                    command.append(",fade=t=out:st=").append(3.0f - asset.fadeOut).append(":d=").append(asset.fadeOut);
+                }
+                command.append("[").append(videoPad).append("];");
+
+                if (isImage(asset.path)) {
+                    command.append("anullsrc=r=48000:cl=stereo:d=3[").append(audioPad).append("];");
+                } else {
+                    command.append("[").append(assetIndices.get(i)).append(":a]aresample=async=1,")
+                            .append("aformat=sample_rates=48000:channel_layouts=stereo");
+                    if (asset.fadeIn > 0.01f) {
+                        command.append(",afade=t=in:st=0:d=").append(asset.fadeIn);
+                    }
+                    if (asset.fadeOut > 0.01f) {
+                        command.append(",afade=t=out:st=").append(3.0f - asset.fadeOut).append(":d=").append(asset.fadeOut);
+                    }
+                    command.append("[").append(audioPad).append("];");
+                }
+            } else {
+                String bgVideo = "tbg" + i;
+                command.append("color=c=black:s=1920x1080:r=30:d=3[").append(bgVideo).append("];");
+                command.append("[").append(bgVideo).append("]drawtext=text='").append(sanitizeDrawText(asset.text)).append("'")
+                        .append(fontFileArg(asset.path))
+                        .append(":fontsize=").append(asset.fontSize)
+                        .append(":fontcolor=white:x=").append(asset.x).append("-text_w/2:y=")
+                        .append(asset.y).append("-text_h/2");
+                if (asset.fadeIn > 0.01f) {
+                    command.append(",fade=t=in:st=0:d=").append(asset.fadeIn);
+                }
+                if (asset.fadeOut > 0.01f) {
+                    command.append(",fade=t=out:st=").append(3.0f - asset.fadeOut).append(":d=").append(asset.fadeOut);
+                }
+                command.append("[").append(videoPad).append("];");
+                command.append("anullsrc=r=48000:cl=stereo:d=3[").append(audioPad).append("];");
+            }
+
+            pads.add(new PadPair(videoPad, audioPad));
+        }
+    }
+
+    private String formatTime(double seconds) {
+        double value = Math.max(0.0, seconds);
+        return String.format(Locale.US, "%.3f", value);
+    }
+
+    private boolean isImage(String path) {
+        if (!notBlank(path)) {
+            return false;
+        }
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+    }
+
+    private String enableClause(AssetConfigData asset) {
+        if (asset.startTime < 0.0f && asset.endTime < 0.0f) {
+            return "";
+        }
+        float start = asset.startTime < 0.0f ? 0.0f : asset.startTime;
+        if (asset.endTime < 0.0f) {
+            return ":enable='gt(t," + start + ")'";
+        }
+        return ":enable='between(t," + start + "," + asset.endTime + ")'";
+    }
+
+    private String fontFileArg(String path) {
+        if (!notBlank(path)) {
+            return "";
+        }
+        return ":fontfile='" + sanitizeDrawText(path) + "'";
+    }
+
+    private String sanitizePath(String path) {
+        if (path == null) {
+            return "";
+        }
+        return path.replace('\\', '/');
+    }
+
+    private String sanitizeDrawText(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\') {
+                out.append("\\\\");
+            } else if (c == ':') {
+                out.append("\\:");
+            } else if (c == '\'') {
+                out.append("'\\''");
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private boolean notBlank(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private static class ClipTime {
+        final double start;
+        final double end;
+
+        ClipTime(double start, double end) {
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    private static class PadPair {
+        final String videoPad;
+        final String audioPad;
+
+        PadPair(String videoPad, String audioPad) {
+            this.videoPad = videoPad;
+            this.audioPad = audioPad;
         }
     }
 }
