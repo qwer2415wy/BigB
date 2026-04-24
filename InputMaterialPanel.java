@@ -1,18 +1,22 @@
-import java.awt.Color;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.Window;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.prefs.Preferences;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.DefaultComboBoxModel;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -20,24 +24,29 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import java.awt.Window;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 class InputMaterialPanel extends JPanel {
-    private final JTextField previewVideoPathField = new JTextField("尚未選擇預告片（可選）");
-    private final JTextField mainVideoPathField = new JTextField("尚未選擇正片影片");
-    private final JTextField actorConfigField = new JTextField("尚未開啟演員設定檔");
-    private final JTextField outputPathField = new JTextField("尚未選擇輸出檔案");
+    private static final String PREVIEW_PLACEHOLDER = "尚未選擇預告片（可選）";
+    private static final String MAIN_PLACEHOLDER = "尚未選擇正片影片";
+    private static final String ACTOR_PLACEHOLDER = "尚未開啟演員設定檔";
+    private static final String OUTPUT_PLACEHOLDER = "尚未指定輸出檔案";
+
+    private final JTextField previewVideoPathField = new JTextField(PREVIEW_PLACEHOLDER);
+    private final JTextField mainVideoPathField = new JTextField(MAIN_PLACEHOLDER);
+    private final JTextField actorConfigField = new JTextField(ACTOR_PLACEHOLDER);
+    private final JTextField outputPathField = new JTextField(OUTPUT_PLACEHOLDER);
+
     private final JLabel previewCheckLabel = new JLabel("預告片格式：未選擇（可略過）");
     private final JLabel mainVideoCheckLabel = new JLabel("正片格式：尚未檢查");
     private final JLabel actorFileLabel = new JLabel("目前檔案：未開啟");
     private final JLabel actorSummaryLabel = new JLabel("演員摘要：尚未載入");
     private final JLabel actorSelectLabel = new JLabel("使用演員");
-    private final JLabel statusLabel = new JLabel("請先選擇正片、輸出檔案與演員設定檔。");
+    private final JLabel statusLabel = new JLabel("請先選擇正片、輸出檔案與演員設定。");
+
     private final DefaultComboBoxModel<String> actorComboModel = new DefaultComboBoxModel<>();
     private final JComboBox<String> actorComboBox = new JComboBox<>(actorComboModel);
+
     private File actorConfigFile;
     private File outputFile;
     private Runnable readinessChangeListener;
@@ -64,29 +73,26 @@ class InputMaterialPanel extends JPanel {
 
         addLabel("預告片", gbc, 0);
         addPathField(previewVideoPathField, gbc, 0);
-        addButton("瀏覽", gbc, 0, this::choosePreviewVideoFile);
-        addButton("清空", gbc, 0, this::clearPreviewVideoFile, 3);
-
+        addButton("選擇", gbc, 0, this::choosePreviewVideoFile);
+        addButton("清除", gbc, 0, this::clearPreviewVideoFile, 3);
         addInfoLabel(previewCheckLabel, gbc, 1);
 
         addLabel("正片影片", gbc, 2);
         addPathField(mainVideoPathField, gbc, 2);
-        addButton("瀏覽", gbc, 2, this::chooseMainVideoFile);
-        addButton("清空", gbc, 2, this::clearMainVideoFile, 3);
-
+        addButton("選擇", gbc, 2, this::chooseMainVideoFile);
+        addButton("清除", gbc, 2, this::clearMainVideoFile, 3);
         addInfoLabel(mainVideoCheckLabel, gbc, 3);
 
         addLabel("演員設定檔", gbc, 4);
         addPathField(actorConfigField, gbc, 4);
         addButton("管理設定", gbc, 4, this::openActorEditor);
-
         addActorConfigSummary(gbc, 5);
         addActorSelector(gbc, 7);
 
         addLabel("輸出檔案", gbc, 8);
         addPathField(outputPathField, gbc, 8);
-        addButton("選擇位置", gbc, 8, this::chooseOutputFile);
-        addButton("清空", gbc, 8, this::clearOutputFile, 3);
+        addButton("選擇路徑", gbc, 8, this::chooseOutputFile);
+        addButton("清除", gbc, 8, this::clearOutputFile, 3);
 
         addStatus(gbc, 10);
     }
@@ -148,7 +154,6 @@ class InputMaterialPanel extends JPanel {
         gbc.gridy = row;
         gbc.gridwidth = 1;
         gbc.weightx = 0;
-        gbc.weighty = 0;
         add(actorSelectLabel, gbc);
 
         actorComboBox.setFont(AppFonts.ui(java.awt.Font.PLAIN, 13));
@@ -158,10 +163,7 @@ class InputMaterialPanel extends JPanel {
         gbc.gridy = row;
         gbc.gridwidth = 3;
         gbc.weightx = 1;
-        gbc.weighty = 0;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
         add(actorComboBox, gbc);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
     }
 
     private void addActorConfigSummary(GridBagConstraints gbc, int row) {
@@ -188,9 +190,8 @@ class InputMaterialPanel extends JPanel {
         statusLabel.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
         gbc.gridx = 0;
         gbc.gridy = row;
-        gbc.gridwidth = 3;
+        gbc.gridwidth = 4;
         gbc.weightx = 1;
-        gbc.weighty = 0;
         add(statusLabel, gbc);
     }
 
@@ -198,9 +199,11 @@ class InputMaterialPanel extends JPanel {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("選擇預告片（可略過）");
         chooser.setFileFilter(new FileNameExtensionFilter("影片檔案 (*.mp4, *.mov, *.mkv)", "mp4", "mov", "mkv"));
+        FileDialogMemory.prepare(chooser, getPreviewVideoFile());
 
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             File selectedFile = chooser.getSelectedFile();
+            FileDialogMemory.remember(selectedFile);
             previewVideoPathField.setText(selectedFile.getAbsolutePath());
             validatePreviewVideoFile(selectedFile);
             updateStatus();
@@ -211,9 +214,11 @@ class InputMaterialPanel extends JPanel {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("選擇正片影片");
         chooser.setFileFilter(new FileNameExtensionFilter("影片檔案 (*.mp4, *.mov, *.mkv)", "mp4", "mov", "mkv"));
+        FileDialogMemory.prepare(chooser, getMainVideoFile());
 
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             File selectedFile = chooser.getSelectedFile();
+            FileDialogMemory.remember(selectedFile);
             mainVideoPathField.setText(selectedFile.getAbsolutePath());
             validateMainVideoFile(selectedFile);
             updateStatus();
@@ -221,7 +226,7 @@ class InputMaterialPanel extends JPanel {
     }
 
     private void clearPreviewVideoFile() {
-        previewVideoPathField.setText("尚未選擇預告片（可選）");
+        previewVideoPathField.setText(PREVIEW_PLACEHOLDER);
         previewVideoOk = true;
         previewCheckLabel.setText("預告片格式：未選擇（可略過）");
         previewCheckLabel.setForeground(new Color(70, 42, 27));
@@ -229,7 +234,7 @@ class InputMaterialPanel extends JPanel {
     }
 
     private void clearMainVideoFile() {
-        mainVideoPathField.setText("尚未選擇正片影片");
+        mainVideoPathField.setText(MAIN_PLACEHOLDER);
         mainVideoOk = false;
         mainVideoCheckLabel.setText("正片格式：尚未檢查");
         mainVideoCheckLabel.setForeground(new Color(70, 42, 27));
@@ -240,6 +245,7 @@ class InputMaterialPanel extends JPanel {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("選擇輸出檔案");
         chooser.setFileFilter(new FileNameExtensionFilter("MP4 影片 (*.mp4)", "mp4"));
+        FileDialogMemory.prepare(chooser, outputFile);
         if (outputFile != null) {
             File parent = outputFile.getParentFile();
             if (parent != null && parent.isDirectory()) {
@@ -250,34 +256,37 @@ class InputMaterialPanel extends JPanel {
             chooser.setSelectedFile(new File("output_final.mp4"));
         }
 
-        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = chooser.getSelectedFile();
-            if (!selectedFile.getName().toLowerCase().endsWith(".mp4")) {
-                selectedFile = new File(selectedFile.getParentFile(), selectedFile.getName() + ".mp4");
-            }
-
-            if (selectedFile.isFile()) {
-                int choice = JOptionPane.showConfirmDialog(
-                        this,
-                        "檔案已存在，是否覆寫？\n" + selectedFile.getAbsolutePath(),
-                        "覆寫確認",
-                        JOptionPane.YES_NO_OPTION,
-                        JOptionPane.WARNING_MESSAGE);
-                if (choice != JOptionPane.YES_OPTION) {
-                    return;
-                }
-            }
-
-            outputFile = selectedFile;
-            outputPathField.setText(outputFile.getAbsolutePath());
-            outputPathOk = true;
-            updateStatus();
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
         }
+
+        File selectedFile = chooser.getSelectedFile();
+        if (!selectedFile.getName().toLowerCase().endsWith(".mp4")) {
+            selectedFile = new File(selectedFile.getParentFile(), selectedFile.getName() + ".mp4");
+        }
+
+        if (selectedFile.isFile()) {
+            int choice = JOptionPane.showConfirmDialog(
+                    this,
+                    "檔案已存在，是否覆蓋？\n" + selectedFile.getAbsolutePath(),
+                    "覆蓋確認",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE);
+            if (choice != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+
+        outputFile = selectedFile;
+        FileDialogMemory.remember(outputFile);
+        outputPathField.setText(outputFile.getAbsolutePath());
+        outputPathOk = true;
+        updateStatus();
     }
 
     private void clearOutputFile() {
         outputFile = null;
-        outputPathField.setText("尚未選擇輸出檔案");
+        outputPathField.setText(OUTPUT_PLACEHOLDER);
         outputPathOk = false;
         updateStatus();
     }
@@ -301,6 +310,13 @@ class InputMaterialPanel extends JPanel {
             }
         });
         dialog.pack();
+
+        java.awt.Rectangle screenBounds = java.awt.GraphicsEnvironment
+                .getLocalGraphicsEnvironment()
+                .getMaximumWindowBounds();
+        int dialogWidth = Math.min(Math.max(dialog.getWidth(), 860), Math.max(screenBounds.width - 60, 640));
+        int dialogHeight = Math.min(Math.max(dialog.getHeight(), 620), Math.max(screenBounds.height - 80, 520));
+        dialog.setSize(dialogWidth, dialogHeight);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
 
@@ -352,9 +368,9 @@ class InputMaterialPanel extends JPanel {
                 return new VideoCheckResult(true, "檢查通過，辨識為 MKV 容器。");
             }
 
-            return new VideoCheckResult(false, "副檔名正確，但檔頭不像支援的影片格式。");
+            return new VideoCheckResult(false, "檔頭無法辨識，請確認為有效影片。");
         } catch (IOException exception) {
-            return new VideoCheckResult(false, "無法讀取檔案：" + exception.getMessage());
+            return new VideoCheckResult(false, "讀取檔案失敗：" + exception.getMessage());
         }
     }
 
@@ -412,7 +428,7 @@ class InputMaterialPanel extends JPanel {
     private void refreshActorConfigView(String message, boolean valid) {
         actorComboModel.removeAllElements();
         actorConfigOk = valid;
-        actorConfigField.setText(actorConfigFile == null ? "尚未開啟演員設定檔" : actorConfigFile.getAbsolutePath());
+        actorConfigField.setText(actorConfigFile == null ? ACTOR_PLACEHOLDER : actorConfigFile.getAbsolutePath());
 
         if (actorConfigFile == null) {
             actorFileLabel.setText("目前檔案：未開啟");
@@ -435,7 +451,8 @@ class InputMaterialPanel extends JPanel {
         actorComboBox.setEnabled(true);
         actorComboBox.setSelectedIndex(0);
         actorSelectLabel.setText("使用演員（" + actorConfigs.size() + " 位）");
-        actorSummaryLabel.setText("演員摘要：已載入 " + actorConfigs.size() + " 位演員" + (actorConfigDirty ? "，尚未儲存" : ""));
+        actorSummaryLabel.setText("演員摘要：已載入 " + actorConfigs.size() + " 位演員"
+                + (actorConfigDirty ? "，尚未儲存" : ""));
     }
 
     private void updateStatus() {
@@ -446,16 +463,16 @@ class InputMaterialPanel extends JPanel {
             statusLabel.setText("請先選擇有效的正片影片。預告片可略過，但正片必填。");
             statusLabel.setForeground(new Color(133, 91, 35));
         } else if (!actorConfigOk) {
-            statusLabel.setText("正片檢查通過，請再開啟包含必要欄位的演員設定檔。");
+            statusLabel.setText("正片檢查通過，請再開啟演員設定檔。");
             statusLabel.setForeground(new Color(133, 91, 35));
         } else if (!outputPathOk) {
             statusLabel.setText("請再指定輸出檔案路徑（MP4）。");
             statusLabel.setForeground(new Color(133, 91, 35));
         } else if (!previewVideoOk) {
-            statusLabel.setText("預告片格式不正確。若不需要，可保持未選擇；若有選擇，請提供有效影片。");
+            statusLabel.setText("預告片格式不正確。若不需要，可保持未選擇。");
             statusLabel.setForeground(new Color(133, 91, 35));
         } else {
-            statusLabel.setText("請選擇正片、輸出檔案與有效的演員設定檔。預告片為可選。");
+            statusLabel.setText("請選擇正片、輸出檔案與有效的演員設定檔。");
             statusLabel.setForeground(new Color(70, 42, 27));
         }
         notifyReadinessChanged();
@@ -463,6 +480,39 @@ class InputMaterialPanel extends JPanel {
 
     boolean isReadyForProcessing() {
         return mainVideoOk && actorConfigOk && outputPathOk && previewVideoOk;
+    }
+
+    ActorConfigData getSelectedActorConfig() {
+        if (!actorConfigOk || actorConfigs.isEmpty()) {
+            return null;
+        }
+        int selectedIndex = actorComboBox.getSelectedIndex();
+        if (selectedIndex < 0 || selectedIndex >= actorConfigs.size()) {
+            selectedIndex = 0;
+        }
+        return actorConfigs.get(selectedIndex).copy();
+    }
+
+    File getPreviewVideoFile() {
+        String path = previewVideoPathField.getText();
+        if (path == null || path.trim().isEmpty() || PREVIEW_PLACEHOLDER.equals(path)) {
+            return null;
+        }
+        File file = new File(path.trim());
+        return file.isFile() ? file : null;
+    }
+
+    File getMainVideoFile() {
+        String path = mainVideoPathField.getText();
+        if (path == null || path.trim().isEmpty() || MAIN_PLACEHOLDER.equals(path)) {
+            return null;
+        }
+        File file = new File(path.trim());
+        return file.isFile() ? file : null;
+    }
+
+    File getOutputFile() {
+        return outputFile;
     }
 
     void setReadinessChangeListener(Runnable listener) {
@@ -492,5 +542,66 @@ class InputMaterialPanel extends JPanel {
         String message() {
             return message;
         }
+    }
+}
+
+class FileDialogMemory {
+    private static final Preferences PREFS = Preferences.userNodeForPackage(FileDialogMemory.class);
+    private static final String KEY_LAST_DIRECTORY = "fileDialog.lastDirectory";
+    private static File lastDirectory;
+
+    static void prepare(JFileChooser chooser, File preferredFile) {
+        File directory = resolveDirectory(preferredFile);
+        if (directory == null) {
+            if (lastDirectory == null) {
+                loadFromPreferences();
+            }
+            directory = lastDirectory;
+        }
+        if (directory != null && directory.isDirectory()) {
+            chooser.setCurrentDirectory(directory);
+        }
+    }
+
+    static void remember(File selectedFile) {
+        File directory = resolveDirectory(selectedFile);
+        if (directory != null && directory.isDirectory()) {
+            lastDirectory = directory;
+            saveToPreferences(directory);
+        }
+    }
+
+    private static void loadFromPreferences() {
+        try {
+            String path = PREFS.get(KEY_LAST_DIRECTORY, null);
+            if (path == null || path.trim().isEmpty()) {
+                return;
+            }
+            File directory = new File(path);
+            if (directory.isDirectory()) {
+                lastDirectory = directory;
+            }
+        } catch (SecurityException ignored) {
+            // 無法存取偏好設定時，忽略即可。
+        }
+    }
+
+    private static void saveToPreferences(File directory) {
+        try {
+            PREFS.put(KEY_LAST_DIRECTORY, directory.getAbsolutePath());
+        } catch (SecurityException ignored) {
+            // 無法寫入偏好設定時，忽略即可。
+        }
+    }
+
+    private static File resolveDirectory(File file) {
+        if (file == null) {
+            return null;
+        }
+        if (file.isDirectory()) {
+            return file;
+        }
+        File parent = file.getParentFile();
+        return parent != null && parent.isDirectory() ? parent : null;
     }
 }

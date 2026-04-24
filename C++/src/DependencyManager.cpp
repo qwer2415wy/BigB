@@ -9,6 +9,14 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+const char* kWhisperExecutableCandidates[] = {
+    "whisper.exe",
+    "whisper-cli.exe",
+    "main.exe"
+};
+}
+
 // Helper to get executable directory
 std::string DependencyManager::getAppDir() const {
     wchar_t buffer[MAX_PATH];
@@ -68,14 +76,20 @@ bool DependencyManager::checkFFmpeg() {
 
 bool DependencyManager::checkWhisper() {
     fs::path appDir = getAppDir();
-    fs::path localWhisper = appDir / m_localToolsDir / "whisper.exe";
+    for (const char* candidate : kWhisperExecutableCandidates) {
+        fs::path localWhisper = appDir / m_localToolsDir / candidate;
+        if (fs::exists(localWhisper)) {
+            m_whisperPath = (const char*)localWhisper.u8string().c_str();
+            return true;
+        }
+    }
 
-    if (fs::exists(localWhisper)) {
-        m_whisperPath = (const char*)localWhisper.u8string().c_str();
-        return true;
-    } else if (isCommandAvailable("whisper.exe --help")) {
-        m_whisperPath = "whisper.exe";
-        return true;
+    for (const char* candidate : kWhisperExecutableCandidates) {
+        std::string command = std::string(candidate) + " --help";
+        if (isCommandAvailable(command)) {
+            m_whisperPath = candidate;
+            return true;
+        }
     }
     return false;
 }
@@ -210,16 +224,18 @@ bool DependencyManager::installWhisper(bool showProgress) {
         if (!runSilentCommand(psUnzip)) return false;
     }
 
-    for (auto& p : fs::recursive_directory_iterator(toolsDir)) {
-        if (p.path().filename().string().find("main.exe") != std::string::npos || 
-            p.path().filename().string().find("whisper.exe") != std::string::npos) {
-            fs::rename(p.path(), toolsDir / "whisper.exe");
-            break;
+    for (const char* candidate : kWhisperExecutableCandidates) {
+        for (auto& p : fs::recursive_directory_iterator(toolsDir)) {
+            if (p.path().filename() == candidate) {
+                fs::rename(p.path(), toolsDir / candidate);
+                fs::remove(zipPath);
+                return checkWhisper();
+            }
         }
     }
 
     fs::remove(zipPath);
-    return checkWhisper();
+    return false;
 }
 
 std::string DependencyManager::getFFmpegPath() const { return m_ffmpegPath; }

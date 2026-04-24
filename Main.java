@@ -1,210 +1,217 @@
 import java.awt.BorderLayout;
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
-import java.awt.FontMetrics;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
-import java.awt.GradientPaint;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
 import java.awt.Image;
-import java.awt.Insets;
-import java.awt.Rectangle;
 import java.awt.RenderingHints;
-import java.awt.Adjustable;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
-import javax.swing.Scrollable;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
-import javax.swing.plaf.basic.BasicScrollBarUI;
 
 public class Main {
     public static void main(String[] args) {
+        Thread.setDefaultUncaughtExceptionHandler(CrashReporter::record);
         SwingUtilities.invokeLater(() -> {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {
-                // 如果系統外觀不可用，Swing 預設外觀也可以正常顯示。
+                // Fall back to the default Swing look and feel.
             }
 
             AppFonts.configureDefaults();
 
-            VideoWorkflowFrame frame = new VideoWorkflowFrame();
+            DependencyManager dependencyManager = new DependencyManager();
+            DependencyManager.DependencyStatus dependencyStatus = dependencyManager.probeDependencies();
+
+            VideoWorkflowFrame frame = new VideoWorkflowFrame(dependencyStatus);
             frame.setVisible(true);
         });
     }
 }
 
+class CrashReporter {
+    private static final Path LOG_PATH = new File("last-crash.log").toPath();
+
+    static void record(Thread thread, Throwable throwable) {
+        try {
+            StringWriter stack = new StringWriter();
+            throwable.printStackTrace(new PrintWriter(stack));
+            String report = "time=" + LocalDateTime.now()
+                    + System.lineSeparator()
+                    + "thread=" + (thread == null ? "unknown" : thread.getName())
+                    + System.lineSeparator()
+                    + stack
+                    + System.lineSeparator();
+            Files.write(
+                    LOG_PATH,
+                    report.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+        } catch (Exception ignored) {
+            // Best effort crash logging.
+        }
+
+        SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
+                null,
+                "程式發生未預期錯誤，詳細資訊已寫入 last-crash.log。",
+                "程式錯誤",
+                JOptionPane.ERROR_MESSAGE));
+    }
+}
+
 class VideoWorkflowFrame extends JFrame {
-    private static final int COMPACT_LAYOUT_WIDTH = 1180;
+    private static final Path RUN_LOG_PATH = new File("last-run.log").toPath();
+
+    private final DependencyManager.DependencyStatus dependencyStatus;
     private final InputMaterialPanel inputMaterialPanel = new InputMaterialPanel();
-    private final JPanel inputCard = createCard("1. 輸入設定", createInputPanel());
-    private final JPanel automationCard = createCard("2. 自動化設定", createAutomationPanel());
-    private final JPanel logCard = createCard("3. 日誌", createLogPanel());
+
+    private JTextArea logArea;
+    private JLabel statusValueLabel;
+    private JProgressBar progressBar;
     private JButton startButton;
 
-    VideoWorkflowFrame() {
+    VideoWorkflowFrame(DependencyManager.DependencyStatus dependencyStatus) {
         super("影片自動化流程工具 - Ver1.1");
+        this.dependencyStatus = dependencyStatus;
+
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setMinimumSize(new Dimension(760, 560));
+        setMinimumSize(new Dimension(900, 720));
         setIconImage(AppIconFactory.createAppIconImage(256));
         setLocationRelativeTo(null);
 
-        GradientPanel root = new GradientPanel();
-        root.setLayout(new BorderLayout(18, 18));
-        root.setBorder(BorderFactory.createEmptyBorder(26, 30, 30, 30));
+        JPanel root = new GradientPanel();
+        root.setLayout(new BorderLayout(16, 16));
+        root.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
 
         root.add(createHeader(), BorderLayout.NORTH);
         root.add(createMainScrollPane(), BorderLayout.CENTER);
         root.add(createStatusPanel(), BorderLayout.SOUTH);
 
         setContentPane(root);
+        announceDependencyStatus();
+        syncStartButtonState();
         pack();
-        fitWindowToScreen();
     }
 
     private JPanel createHeader() {
-        JPanel panel = transparentPanel(new BorderLayout(12, 8));
+        JPanel panel = new JPanel(new BorderLayout(8, 6));
+        panel.setOpaque(false);
 
         JLabel title = new JLabel("影片自動化流程");
-        title.setFont(AppFonts.display(Font.BOLD, 34));
+        title.setFont(AppFonts.display(Font.BOLD, 32));
         title.setForeground(new Color(248, 246, 235));
 
-        JLabel subtitle = new JLabel("版權：SunOfficial.TOP 2026 | 聯絡：contact@sunofficial.top");
-        subtitle.setFont(AppFonts.ui(Font.PLAIN, 15));
-        subtitle.setForeground(new Color(224, 220, 200));
+        JLabel subtitle = new JLabel("啟動時先掃描依賴，按下開始處理後自動補齊缺少的 FFmpeg / Whisper。");
+        subtitle.setFont(AppFonts.ui(Font.PLAIN, 14));
+        subtitle.setForeground(new Color(230, 226, 212));
 
         panel.add(title, BorderLayout.NORTH);
         panel.add(subtitle, BorderLayout.SOUTH);
         return panel;
     }
 
-    private JPanel createMainPanel() {
-        JPanel panel = transparentPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(8, 8, 8, 8);
-        gbc.fill = GridBagConstraints.BOTH;
-
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.weightx = 0.58;
-        gbc.weighty = 1;
-        panel.add(createCard("1. 輸入素材", createInputPanel()), gbc);
-
-        gbc.gridx = 1;
-        gbc.weightx = 0.42;
-        panel.add(createCard("2. 自動化設定", createAutomationPanel()), gbc);
-
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        gbc.gridwidth = 2;
-        gbc.weightx = 1;
-        gbc.weighty = 0.75;
-        panel.add(createCard("3. 執行紀錄", createLogPanel()), gbc);
-
-        return panel;
-    }
-
-    // 導入輸入Class項目
     private JScrollPane createMainScrollPane() {
-        ResponsiveMainPanel panel = new ResponsiveMainPanel(
-                COMPACT_LAYOUT_WIDTH,
-                inputCard,
-                automationCard,
-                logCard);
-        JScrollPane scrollPane = new JScrollPane(panel);
+        JScrollPane scrollPane = new JScrollPane(createCenterPanel());
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
         scrollPane.setOpaque(false);
         scrollPane.getViewport().setOpaque(false);
         scrollPane.getVerticalScrollBar().setUnitIncrement(18);
         scrollPane.getHorizontalScrollBar().setUnitIncrement(18);
-        styleScrollPane(scrollPane);
         return scrollPane;
     }
 
-    private JPanel createInputPanel() {
-        return inputMaterialPanel;
-    }
+    private JPanel createCenterPanel() {
+        JPanel panel = new JPanel();
+        panel.setOpaque(false);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 
-    private JPanel createAutomationPanel() {
-        JPanel panel = transparentPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.insets = new Insets(2, 4, 8, 4);
-
-        panel.add(option("偵測倒數片段"), gbc);
-        gbc.gridy = 1;
-        panel.add(option("尋找 Bye Bye 結尾"), gbc);
-        gbc.gridy = 2;
-        panel.add(option("標準化音量"), gbc);
-        gbc.gridy = 3;
-        panel.add(option("可用時使用 NVIDIA NVENC"), gbc);
-
-        startButton = primaryButton("開始處理");
-        startButton.setEnabled(false);
-        inputMaterialPanel.setReadinessChangeListener(this::syncStartButtonState);
-        gbc.gridy = 4;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 1;
-        gbc.insets = new Insets(22, 4, 4, 4);
-        panel.add(startButton, gbc);
-
+        panel.add(createCard("1. 輸入設定", inputMaterialPanel));
+        panel.add(createCard("2. 執行控制", createAutomationPanel()));
+        panel.add(createCard("3. 日誌", createLogPanel()));
         return panel;
     }
 
-    private void syncStartButtonState() {
-        if (startButton != null) {
-            startButton.setEnabled(inputMaterialPanel.isReadyForProcessing());
-        }
+    private JPanel createAutomationPanel() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+
+        JLabel hint = new JLabel("缺少 FFmpeg 或 Whisper 時，流程會在開始處理時自動下載。");
+        hint.setFont(AppFonts.ui(Font.PLAIN, 13));
+        hint.setForeground(new Color(70, 42, 27));
+
+        startButton = new CoffeeButton("開始處理");
+        startButton.setFont(AppFonts.ui(Font.BOLD, 14));
+        startButton.setForeground(Color.WHITE);
+        startButton.setBorder(BorderFactory.createEmptyBorder(10, 18, 10, 18));
+        startButton.setFocusPainted(false);
+        startButton.addActionListener(event -> startProcessing());
+
+        inputMaterialPanel.setReadinessChangeListener(this::syncStartButtonState);
+
+        panel.add(hint, BorderLayout.NORTH);
+        panel.add(startButton, BorderLayout.WEST);
+        return panel;
     }
 
     private JScrollPane createLogPanel() {
-        JTextArea log = new JTextArea();
-        log.setEditable(false);
-        log.setLineWrap(true);
-        log.setWrapStyleWord(true);
-        log.setText("就緒。\nJava UI 骨架已建立。\n下一步：把按鈕接到實際的影片處理服務。");
-        log.setFont(AppFonts.mono(Font.PLAIN, 13));
-        log.setForeground(new Color(236, 236, 224));
-        log.setBackground(new Color(22, 31, 33));
-        log.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        logArea = new JTextArea();
+        logArea.setEditable(false);
+        logArea.setLineWrap(true);
+        logArea.setWrapStyleWord(true);
+        logArea.setFont(AppFonts.ui(Font.PLAIN, 13));
+        logArea.setForeground(new Color(236, 236, 224));
+        logArea.setBackground(new Color(22, 31, 33));
+        logArea.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        logArea.setText("啟動時會先掃描 FFmpeg 與 Whisper，真正開始處理時會自動補齊缺少的依賴。");
 
-        JScrollPane scrollPane = new JScrollPane(log);
+        JScrollPane scrollPane = new JScrollPane(logArea);
         scrollPane.setBorder(BorderFactory.createLineBorder(new Color(69, 85, 80)));
-        styleScrollPane(scrollPane);
+        scrollPane.setPreferredSize(new Dimension(760, 260));
         return scrollPane;
     }
 
     private JPanel createStatusPanel() {
-        JPanel panel = transparentPanel(new BorderLayout(16, 0));
-        JLabel status = new JLabel("狀態：等待輸入");
-        status.setForeground(new Color(236, 232, 214));
-        status.setFont(AppFonts.ui(Font.BOLD, 13));
+        JPanel panel = new JPanel(new BorderLayout(12, 0));
+        panel.setOpaque(false);
 
-        JProgressBar progressBar = new JProgressBar();
+        statusValueLabel = new JLabel("狀態：等待輸入設定");
+        statusValueLabel.setFont(AppFonts.ui(Font.BOLD, 13));
+        statusValueLabel.setForeground(new Color(236, 232, 214));
+
+        progressBar = new JProgressBar();
         progressBar.setStringPainted(true);
         progressBar.setString("0%");
         progressBar.setValue(0);
 
-        panel.add(status, BorderLayout.WEST);
+        panel.add(statusValueLabel, BorderLayout.WEST);
         panel.add(progressBar, BorderLayout.CENTER);
         return panel;
     }
@@ -216,6 +223,8 @@ class VideoWorkflowFrame extends JFrame {
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new Color(200, 184, 146)),
                 BorderFactory.createEmptyBorder(18, 18, 18, 18)));
+        card.setAlignmentX(LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
 
         JLabel label = new JLabel(title);
         label.setFont(AppFonts.display(Font.BOLD, 20));
@@ -226,308 +235,238 @@ class VideoWorkflowFrame extends JFrame {
         return card;
     }
 
-    private JCheckBox option(String text) {
-        return new HandwrittenCheckBox(text, true);
+    private void syncStartButtonState() {
+        if (startButton != null) {
+            startButton.setEnabled(inputMaterialPanel.isReadyForProcessing());
+        }
     }
 
-    private JButton primaryButton(String text) {
-        return coffeeButton(text);
+    private void startProcessing() {
+        try {
+            ProcessingRequest request = buildProcessingRequest();
+            if (request == null) {
+                return;
+            }
+
+            startButton.setEnabled(false);
+            clearRunLog();
+            appendLog("");
+            appendLog("[Preflight] 已建立處理請求");
+            appendLog("主影片：" + request.mainVideo.getAbsolutePath());
+            appendLog("預覽影片：" + filePath(request.previewVideo));
+            appendLog("輸出：" + request.outputVideo.getAbsolutePath());
+            appendLog("演員設定：" + request.actor);
+
+            new VideoProcessingPipeline(request, new VideoProcessingPipeline.Listener() {
+                @Override
+                public void onStatus(String status, int progress) {
+                    updateProcessingState(status, progress);
+                }
+
+                @Override
+                public void onLog(String message) {
+                    appendLog(message);
+                }
+
+                @Override
+                public void onCompleted() {
+                    updateProcessingState("狀態：處理完成", 100);
+                    appendLog("處理完成，輸出影片已建立。");
+                    syncStartButtonState();
+                }
+
+                @Override
+                public void onFailed(Exception exception) {
+                    updateProcessingState("狀態：處理失敗", 0);
+                    appendLog("錯誤：" + normalizeExceptionMessage(exception));
+                    syncStartButtonState();
+                }
+            }).execute();
+        } catch (Throwable throwable) {
+            updateProcessingState("狀態：啟動失敗", 0);
+            appendLog("錯誤：無法啟動處理流程。");
+            appendLog(throwable.toString());
+            syncStartButtonState();
+        }
     }
 
-    private JButton coffeeButton(String text) {
-        JButton button = new CoffeeButton(text);
-        button.setFont(AppFonts.ui(Font.BOLD, 13));
-        button.setForeground(Color.WHITE);
-        button.setBackground(new Color(70, 42, 27));
-        button.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
-        button.setFocusPainted(false);
-        return button;
+    private ProcessingRequest buildProcessingRequest() {
+        if (!inputMaterialPanel.isReadyForProcessing()) {
+            updateProcessingState("狀態：輸入設定未完成", 0);
+            appendLog("提示：請先填齊主影片、輸出檔案與演員設定。");
+            return null;
+        }
+
+        ActorConfigData selectedActor = inputMaterialPanel.getSelectedActorConfig();
+        if (selectedActor == null) {
+            updateProcessingState("狀態：尚未選擇演員設定", 0);
+            appendLog("提示：請先選擇要套用的演員設定。");
+            return null;
+        }
+
+        File mainVideo = inputMaterialPanel.getMainVideoFile();
+        File outputVideo = inputMaterialPanel.getOutputFile();
+        if (mainVideo == null || outputVideo == null) {
+            updateProcessingState("狀態：檔案路徑未完成", 0);
+            appendLog("提示：請確認主影片與輸出檔案路徑都已設定。");
+            return null;
+        }
+
+        return new ProcessingRequest(
+                inputMaterialPanel.getPreviewVideoFile(),
+                mainVideo,
+                outputVideo,
+                selectedActor);
     }
 
-    private JPanel transparentPanel(java.awt.LayoutManager layout) {
-        JPanel panel = new JPanel(layout);
-        panel.setOpaque(false);
-        return panel;
+    private void updateProcessingState(String text, int progress) {
+        if (statusValueLabel != null) {
+            statusValueLabel.setText(text);
+        }
+        if (progressBar != null) {
+            progressBar.setValue(progress);
+            progressBar.setString(progress + "%");
+        }
     }
 
-    private void styleScrollPane(JScrollPane scrollPane) {
-        scrollPane.getVerticalScrollBar().setOpaque(false);
-        scrollPane.getHorizontalScrollBar().setOpaque(false);
-        scrollPane.getVerticalScrollBar().setUI(new MinimalScrollBarUI());
-        scrollPane.getHorizontalScrollBar().setUI(new MinimalScrollBarUI());
+    private void clearRunLog() {
+        try {
+            Files.write(
+                    RUN_LOG_PATH,
+                    new byte[0],
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+        } catch (Exception ignored) {
+            // Keep the UI responsive even if the log cannot be cleared.
+        }
     }
 
-    private void fitWindowToScreen() {
-        Rectangle bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        Dimension minimum = getMinimumSize();
-        Dimension packed = getSize();
+    private void appendLog(String line) {
+        try {
+            String text = (line == null ? "" : line) + System.lineSeparator();
+            Files.write(
+                    RUN_LOG_PATH,
+                    text.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.APPEND,
+                    StandardOpenOption.WRITE);
+        } catch (Exception ignored) {
+            // Keep the UI responsive even if the log cannot be written.
+        }
 
-        int maxWidth = Math.max(minimum.width, Math.min(bounds.width - 48, (int) Math.round(bounds.width * 0.9)));
-        int maxHeight = Math.max(minimum.height, Math.min(bounds.height - 40, (int) Math.round(bounds.height * 0.84)));
-
-        int targetWidth = Math.min(Math.max(packed.width, minimum.width), maxWidth);
-        int targetHeight = Math.min(Math.max(packed.height, minimum.height), maxHeight);
-
-        setSize(targetWidth, targetHeight);
-        setLocation(
-                bounds.x + Math.max((bounds.width - targetWidth) / 2, 0),
-                bounds.y + Math.max((bounds.height - targetHeight) / 2, 0));
-    }
-}
-
-class ResponsiveMainPanel extends JPanel implements Scrollable {
-    private final int compactLayoutWidth;
-    private final Component inputCard;
-    private final Component automationCard;
-    private final Component logCard;
-    private boolean compactLayout;
-
-    ResponsiveMainPanel(int compactLayoutWidth, Component inputCard, Component automationCard, Component logCard) {
-        super(new GridBagLayout());
-        this.compactLayoutWidth = compactLayoutWidth;
-        this.inputCard = inputCard;
-        this.automationCard = automationCard;
-        this.logCard = logCard;
-        setOpaque(false);
-        rebuildLayout(true);
+        if (logArea == null) {
+            return;
+        }
+        if (!logArea.getText().isEmpty()) {
+            logArea.append("\n");
+        }
+        logArea.append(line == null ? "" : line);
+        logArea.setCaretPosition(logArea.getDocument().getLength());
     }
 
-    @Override
-    public void doLayout() {
-        rebuildLayout(false);
-        super.doLayout();
+    private String normalizeExceptionMessage(Exception exception) {
+        if (exception == null) {
+            return "未知錯誤";
+        }
+        if (exception.getMessage() == null || exception.getMessage().trim().isEmpty()) {
+            return exception.toString();
+        }
+        return exception.getMessage();
     }
 
-    @Override
-    public Dimension getPreferredScrollableViewportSize() {
-        return getPreferredSize();
+    private String filePath(File file) {
+        return file == null ? "未提供" : file.getAbsolutePath();
     }
 
-    @Override
-    public int getScrollableUnitIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
-        return 24;
+    private void announceDependencyStatus() {
+        appendLog("[Startup] 啟動掃描依賴");
+        if (dependencyStatus.ffmpegReady) {
+            appendLog("FFmpeg：已就緒");
+            appendLog("ffmpeg：" + dependencyStatus.ffmpegPath);
+            appendLog("ffprobe：" + dependencyStatus.ffprobePath);
+        } else {
+            appendLog("FFmpeg：尚未就緒，開始處理時會自動下載。");
+            appendMissingFfmpegDetails();
+        }
+
+        if (dependencyStatus.whisperReady()) {
+            appendLog("Whisper：已就緒");
+            appendLog("whisper：" + dependencyStatus.whisperPath);
+            appendLog("model：" + dependencyStatus.whisperModelPath);
+        } else if (dependencyStatus.whisperBinaryReady) {
+            appendLog("Whisper：已找到執行檔，但缺少模型 ggml-base.bin");
+        } else if (dependencyStatus.whisperModelReady) {
+            appendLog("Whisper：已找到模型，但缺少執行檔");
+        } else {
+            appendLog("Whisper：未就緒，開始處理時會自動下載；若仍失敗則退回靜音偵測策略。");
+        }
+
+        if (dependencyStatus.ffmpegReady) {
+            updateProcessingState("狀態：依賴掃描完成，可開始處理", 0);
+        } else {
+            updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
+        }
     }
 
-    @Override
-    public int getScrollableBlockIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
-        return Math.max(visibleRect.height - 48, 48);
-    }
+    private void appendMissingFfmpegDetails() {
+        boolean ffmpegFound = dependencyStatus.ffmpegCommandReady;
+        boolean ffprobeFound = dependencyStatus.ffprobeCommandReady;
 
-    @Override
-    public boolean getScrollableTracksViewportWidth() {
-        return true;
-    }
-
-    @Override
-    public boolean getScrollableTracksViewportHeight() {
-        return false;
-    }
-
-    private void rebuildLayout(boolean force) {
-        int availableWidth = getWidth();
-        boolean shouldCompact = availableWidth > 0 && availableWidth < compactLayoutWidth;
-        if (!force && shouldCompact == compactLayout) {
+        if (ffmpegFound && ffprobeFound) {
+            appendLog("提示：系統 PATH 已有 ffmpeg 與 ffprobe，但啟動掃描尚未成功接管。");
+            appendLog("開始處理時程式會再嘗試接管；若仍失敗，建議重新啟動程式。");
             return;
         }
 
-        compactLayout = shouldCompact;
-        removeAll();
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(8, 8, 8, 8);
-        gbc.fill = GridBagConstraints.BOTH;
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.weightx = 1;
-        gbc.weighty = 0;
-
-        if (compactLayout) {
-            add(inputCard, gbc);
-
-            gbc.gridy = 1;
-            add(automationCard, gbc);
-
-            gbc.gridy = 2;
-            gbc.weighty = 1;
-            add(logCard, gbc);
-        } else {
-            gbc.weightx = 0.58;
-            gbc.weighty = 1;
-            add(inputCard, gbc);
-
-            gbc.gridx = 1;
-            gbc.weightx = 0.42;
-            add(automationCard, gbc);
-
-            gbc.gridx = 0;
-            gbc.gridy = 1;
-            gbc.gridwidth = 2;
-            gbc.weightx = 1;
-            gbc.weighty = 0.75;
-            add(logCard, gbc);
-        }
-
-        revalidate();
-        repaint();
-    }
-}
-
-class MinimalScrollBarUI extends BasicScrollBarUI {
-    private static final Dimension ZERO_BUTTON_SIZE = new Dimension(0, 0);
-    private static final Color THUMB = new Color(109, 84, 64, 170);
-    private static final Color THUMB_HOVER = new Color(129, 99, 74, 210);
-    private static final Color TRACK = new Color(255, 248, 233, 70);
-
-    @Override
-    protected JButton createDecreaseButton(int orientation) {
-        return createZeroButton();
-    }
-
-    @Override
-    protected JButton createIncreaseButton(int orientation) {
-        return createZeroButton();
-    }
-
-    @Override
-    protected void paintTrack(Graphics graphics, javax.swing.JComponent component, Rectangle trackBounds) {
-        Graphics2D g2 = (Graphics2D) graphics.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setColor(TRACK);
-        g2.fillRoundRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height, 10, 10);
-        g2.dispose();
-    }
-
-    @Override
-    protected void paintThumb(Graphics graphics, javax.swing.JComponent component, Rectangle thumbBounds) {
-        if (thumbBounds.isEmpty() || !scrollbar.isEnabled()) {
+        if (ffmpegFound && !ffprobeFound) {
+            appendLog("提示：已找到 ffmpeg，但找不到 ffprobe。");
+            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffprobe.exe 放到 tools。");
             return;
         }
 
-        Graphics2D g2 = (Graphics2D) graphics.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setColor(isThumbRollover() ? THUMB_HOVER : THUMB);
-
-        int inset = 2;
-        int arc = 10;
-        if (scrollbar.getOrientation() == Adjustable.VERTICAL) {
-            g2.fillRoundRect(
-                    thumbBounds.x + inset,
-                    thumbBounds.y + inset,
-                    Math.max(thumbBounds.width - inset * 2, 6),
-                    Math.max(thumbBounds.height - inset * 2, 18),
-                    arc,
-                    arc);
-        } else {
-            g2.fillRoundRect(
-                    thumbBounds.x + inset,
-                    thumbBounds.y + inset,
-                    Math.max(thumbBounds.width - inset * 2, 18),
-                    Math.max(thumbBounds.height - inset * 2, 6),
-                    arc,
-                    arc);
+        if (!ffmpegFound && ffprobeFound) {
+            appendLog("提示：已找到 ffprobe，但找不到 ffmpeg。");
+            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffmpeg.exe 放到 tools。");
+            return;
         }
-        g2.dispose();
-    }
 
-    private JButton createZeroButton() {
-        JButton button = new JButton();
-        button.setPreferredSize(ZERO_BUTTON_SIZE);
-        button.setMinimumSize(ZERO_BUTTON_SIZE);
-        button.setMaximumSize(ZERO_BUTTON_SIZE);
-        button.setOpaque(false);
-        button.setFocusable(false);
-        button.setBorder(BorderFactory.createEmptyBorder());
-        return button;
+        appendLog("提示：目前找不到 ffmpeg 與 ffprobe。");
+        appendLog("開始處理時程式會自動下載，或你也可以把 ffmpeg.exe / ffprobe.exe 放到 tools 資料夾。");
+    }
+}
+
+class GradientPanel extends JPanel {
+    private final Color top = new Color(61, 87, 84);
+    private final Color bottom = new Color(32, 48, 49);
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        super.paintComponent(graphics);
+        Graphics2D g2 = (Graphics2D) graphics.create();
+        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g2.setPaint(new GradientPaint(0, 0, top, 0, getHeight(), bottom));
+        g2.fillRect(0, 0, getWidth(), getHeight());
+        g2.dispose();
     }
 }
 
 class CoffeeButton extends JButton {
-    private static final Color NORMAL = new Color(70, 42, 27);
-    private static final Color HOVER = new Color(91, 56, 36);
-    private static final Color PRESSED = new Color(48, 29, 19);
-
     CoffeeButton(String text) {
         super(text);
         setContentAreaFilled(false);
         setBorderPainted(false);
         setOpaque(false);
-        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
     }
 
     @Override
     protected void paintComponent(Graphics graphics) {
         Graphics2D g2 = (Graphics2D) graphics.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-        Color fill = NORMAL;
-        if (getModel().isPressed()) {
-            fill = PRESSED;
-        } else if (getModel().isRollover()) {
-            fill = HOVER;
-        }
-
-        g2.setColor(fill);
-        g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+        g2.setColor(getModel().isPressed() ? new Color(92, 57, 39) : new Color(70, 42, 27));
+        g2.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
         g2.dispose();
-
         super.paintComponent(graphics);
-    }
-}
-
-class HandwrittenCheckBox extends JCheckBox {
-    private static final int BOX_SIZE = 18;
-
-    HandwrittenCheckBox(String text, boolean selected) {
-        super(text, selected);
-        setOpaque(false);
-        setFocusPainted(false);
-        setBorderPainted(false);
-        setContentAreaFilled(false);
-        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-        setFont(AppFonts.display(Font.PLAIN, 16));
-        setForeground(new Color(62, 44, 34));
-    }
-
-    @Override
-    protected void paintComponent(Graphics graphics) {
-        Graphics2D g2 = (Graphics2D) graphics.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-        int boxX = 2;
-        int boxY = (getHeight() - BOX_SIZE) / 2;
-        Color strokeColor = getModel().isRollover() ? new Color(101, 64, 44) : new Color(78, 52, 38);
-
-        g2.setColor(new Color(252, 247, 232, 210));
-        g2.fillRoundRect(boxX, boxY, BOX_SIZE, BOX_SIZE, 6, 6);
-
-        g2.setColor(strokeColor);
-        g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g2.drawRoundRect(boxX, boxY + 1, BOX_SIZE - 2, BOX_SIZE - 2, 6, 6);
-        g2.drawRoundRect(boxX + 1, boxY, BOX_SIZE - 3, BOX_SIZE - 3, 5, 5);
-
-        if (isSelected()) {
-            g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.drawLine(boxX + 4, boxY + 10, boxX + 8, boxY + 14);
-            g2.drawLine(boxX + 8, boxY + 14, boxX + 15, boxY + 5);
-            g2.drawLine(boxX + 4, boxY + 11, boxX + 8, boxY + 15);
-            g2.drawLine(boxX + 8, boxY + 15, boxX + 14, boxY + 6);
-        }
-
-        FontMetrics metrics = g2.getFontMetrics(getFont());
-        int textX = boxX + BOX_SIZE + 10;
-        int textY = (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent();
-        g2.setFont(getFont());
-        g2.setColor(isEnabled() ? getForeground() : new Color(120, 108, 97));
-        g2.drawString(getText(), textX, textY);
-        g2.dispose();
-    }
-
-    @Override
-    public Dimension getPreferredSize() {
-        FontMetrics metrics = getFontMetrics(getFont());
-        int width = BOX_SIZE + 16 + metrics.stringWidth(getText());
-        int height = Math.max(BOX_SIZE + 6, metrics.getHeight() + 6);
-        return new Dimension(width, height);
     }
 }
 
@@ -535,36 +474,22 @@ class AppFonts {
     private static final String UI_FONT = pickFont(
             "Microsoft JhengHei UI",
             "Microsoft JhengHei",
-            "Noto Sans CJK TC",
             "Noto Sans TC",
-            "PMingLiU",
+            "PingFang TC",
             "Dialog");
     private static final String DISPLAY_FONT = pickFont(
             "Microsoft JhengHei UI",
             "Microsoft JhengHei",
-            "Noto Serif CJK TC",
-            "Noto Sans CJK TC",
-            "Dialog");
-    private static final String MONO_FONT = pickFont(
-            "Cascadia Mono",
-            "Microsoft JhengHei UI",
-            "Microsoft JhengHei",
-            "Noto Sans Mono CJK TC",
-            "Monospaced");
+            "Noto Sans TC",
+            UI_FONT);
 
     static void configureDefaults() {
         Font base = ui(Font.PLAIN, 13);
-        String[] keys = {
-                "Button.font",
-                "CheckBox.font",
-                "Label.font",
-                "ProgressBar.font",
-                "ScrollPane.font",
-                "TextArea.font",
-                "TextField.font"
-        };
-        for (String key : keys) {
-            UIManager.put(key, base);
+        for (Object key : UIManager.getDefaults().keySet()) {
+            Object value = UIManager.get(key);
+            if (value instanceof Font) {
+                UIManager.put(key, base);
+            }
         }
 
         UIManager.put("FileChooser.openDialogTitleText", "開啟");
@@ -578,9 +503,7 @@ class AppFonts {
         UIManager.put("FileChooser.upFolderToolTipText", "上一層資料夾");
         UIManager.put("FileChooser.homeFolderToolTipText", "桌面");
         UIManager.put("FileChooser.newFolderToolTipText", "新增資料夾");
-        UIManager.put("FileChooser.listViewButtonToolTipText", "清單");
-        UIManager.put("FileChooser.detailsViewButtonToolTipText", "詳細資料");
-        }
+    }
 
     static Font ui(int style, int size) {
         return new Font(UI_FONT, style, size);
@@ -590,38 +513,15 @@ class AppFonts {
         return new Font(DISPLAY_FONT, style, size);
     }
 
-    static Font mono(int style, int size) {
-        return new Font(MONO_FONT, style, size);
-    }
-
     private static String pickFont(String... candidates) {
-        Set<String> availableFonts = new HashSet<>(
-                Arrays.asList(GraphicsEnvironment
-                        .getLocalGraphicsEnvironment()
-                        .getAvailableFontFamilyNames()));
-
+        Set<String> availableFonts = new HashSet<>(Arrays.asList(
+                GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
         for (String candidate : candidates) {
             if (availableFonts.contains(candidate)) {
                 return candidate;
             }
         }
-
         return "Dialog";
-    }
-}
-
-class GradientPanel extends JPanel {
-    @Override
-    protected void paintComponent(Graphics graphics) {
-        super.paintComponent(graphics);
-        Graphics2D g2 = (Graphics2D) graphics.create();
-        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        GradientPaint paint = new GradientPaint(
-                0, 0, new Color(29, 50, 52),
-                getWidth(), getHeight(), new Color(111, 70, 42));
-        g2.setPaint(paint);
-        g2.fillRect(0, 0, getWidth(), getHeight());
-        g2.dispose();
     }
 }
 
@@ -630,42 +530,15 @@ class AppIconFactory {
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = image.createGraphics();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g2.setPaint(new GradientPaint(0, 0, new Color(73, 49, 37), size, size, new Color(130, 91, 58)));
+        g2.fillRoundRect(0, 0, size, size, size / 4, size / 4);
 
-        g2.setPaint(new GradientPaint(
-                0, 0, new Color(33, 56, 58),
-                size, size, new Color(116, 72, 43)));
-
-        float corner = size * 0.26f;
-        g2.fill(new RoundRectangle2D.Float(0, 0, size, size, corner, corner));
-
-        g2.setColor(new Color(255, 248, 231, 230));
-        int triangleWidth = Math.round(size * 0.33f);
-        int triangleHeight = Math.round(size * 0.4f);
-        int centerX = Math.round(size * 0.53f);
-        int centerY = size / 2;
-        int[] xPoints = {
-                centerX - triangleWidth / 2,
-                centerX - triangleWidth / 2,
-                centerX + triangleWidth / 2
-        };
-        int[] yPoints = {
-                centerY - triangleHeight / 2,
-                centerY + triangleHeight / 2,
-                centerY
-        };
-        g2.fillPolygon(xPoints, yPoints, 3);
-
-        g2.setColor(new Color(255, 255, 255, 75));
-        g2.setStroke(new BasicStroke(Math.max(2f, size * 0.03f)));
-        g2.draw(new RoundRectangle2D.Float(
-                size * 0.07f,
-                size * 0.07f,
-                size * 0.86f,
-                size * 0.86f,
-                corner * 0.9f,
-                corner * 0.9f));
-
+        g2.setColor(new Color(248, 239, 220));
+        g2.setStroke(new BasicStroke(Math.max(4, size / 24f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        int inset = size / 5;
+        g2.drawLine(inset, inset, size - inset, inset);
+        g2.drawLine(inset, size / 2, size - inset, size / 2);
+        g2.drawLine(inset, size - inset, size - inset, size - inset);
         g2.dispose();
         return image;
     }
