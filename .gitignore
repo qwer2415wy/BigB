@@ -1,1 +1,5 @@
 *.class
+build/
+.gradle/
+last-run.log
+last-crash.log
