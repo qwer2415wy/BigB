@@ -10,6 +10,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Taskbar;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.PrintWriter;
@@ -33,6 +34,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
+import javax.swing.SwingWorker;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
@@ -47,6 +49,7 @@ public class Main {
             }
 
             AppFonts.configureDefaults();
+            AppIconFactory.installAppIcon();
 
             DependencyManager dependencyManager = new DependencyManager();
             DependencyManager.DependencyStatus dependencyStatus = dependencyManager.probeDependencies();
@@ -117,6 +120,7 @@ class VideoWorkflowFrame extends JFrame {
 
         setContentPane(root);
         announceDependencyStatus();
+        warmUpMissingDependencies();
         syncStartButtonState();
         pack();
         fitWindowToScreen();
@@ -416,7 +420,7 @@ class VideoWorkflowFrame extends JFrame {
             appendLog("whisper：" + dependencyStatus.whisperPath);
             appendLog("model：" + dependencyStatus.whisperModelPath);
         } else if (dependencyStatus.whisperBinaryReady) {
-            appendLog("Whisper：已找到執行檔，但缺少模型 ggml-base.bin");
+            appendLog("Whisper：已找到執行檔，但缺少模型 ggml-base.bin；啟動後會在背景自動下載。");
         } else if (dependencyStatus.whisperModelReady) {
             appendLog("Whisper：已找到模型，但缺少執行檔");
         } else {
@@ -428,6 +432,42 @@ class VideoWorkflowFrame extends JFrame {
         } else {
             updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
         }
+    }
+
+    private void warmUpMissingDependencies() {
+        if (!dependencyStatus.whisperBinaryReady || dependencyStatus.whisperModelReady) {
+            return;
+        }
+
+        appendLog("[Startup] 偵測到缺少 Whisper 模型，開始背景下載...");
+        new SwingWorker<Boolean, String>() {
+            @Override
+            protected Boolean doInBackground() {
+                DependencyManager dependencyManager = new DependencyManager();
+                dependencyManager.setProgressListener(this::publish);
+                return dependencyManager.downloadWhisperModel("base");
+            }
+
+            @Override
+            protected void process(java.util.List<String> chunks) {
+                for (String chunk : chunks) {
+                    appendLog(chunk);
+                }
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    if (Boolean.TRUE.equals(get())) {
+                        appendLog("[Startup] Whisper 模型背景下載完成。重新開始處理時即可直接使用。");
+                    } else {
+                        appendLog("[Startup] Whisper 模型背景下載失敗，開始處理時會再嘗試一次。");
+                    }
+                } catch (Exception exception) {
+                    appendLog("[Startup] Whisper 模型背景下載失敗：" + normalizeExceptionMessage(exception));
+                }
+            }
+        }.execute();
     }
 
     private void appendMissingFfmpegDetails() {
@@ -547,6 +587,17 @@ class AppFonts {
 }
 
 class AppIconFactory {
+    static void installAppIcon() {
+        if (!Taskbar.isTaskbarSupported()) {
+            return;
+        }
+        try {
+            Taskbar.getTaskbar().setIconImage(createAppIconImage(512));
+        } catch (UnsupportedOperationException | SecurityException ignored) {
+            // Some platforms or launch modes do not allow setting a taskbar icon.
+        }
+    }
+
     static Image createAppIconImage(int size) {
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = image.createGraphics();

@@ -12,9 +12,21 @@ import java.util.Locale;
 import java.util.stream.Stream;
 
 class DependencyManager {
+    private static final String[] FFmpeg_EXECUTABLE_CANDIDATES = {
+            "ffmpeg.exe",
+            "ffmpeg"
+    };
+
+    private static final String[] FFPROBE_EXECUTABLE_CANDIDATES = {
+            "ffprobe.exe",
+            "ffprobe"
+    };
+
     private static final String[] WHISPER_EXECUTABLE_CANDIDATES = {
             "whisper.exe",
+            "whisper",
             "whisper-cli.exe",
+            "whisper-cli",
             "main.exe"
     };
 
@@ -96,12 +108,20 @@ class DependencyManager {
 
     boolean checkFFmpeg() {
         Path appDir = getAppDir();
-        Path localFfmpeg = appDir.resolve(TOOLS_DIR).resolve("ffmpeg.exe");
-        Path localFfprobe = appDir.resolve(TOOLS_DIR).resolve("ffprobe.exe");
-        if (Files.isRegularFile(localFfmpeg) && Files.isRegularFile(localFfprobe)) {
-            ffmpegPath = localFfmpeg.toAbsolutePath().toString();
-            ffprobePath = localFfprobe.toAbsolutePath().toString();
-            return true;
+        Path toolsDir = appDir.resolve(TOOLS_DIR);
+        for (String ffmpegCandidate : FFmpeg_EXECUTABLE_CANDIDATES) {
+            Path localFfmpeg = toolsDir.resolve(ffmpegCandidate);
+            if (!Files.isRegularFile(localFfmpeg)) {
+                continue;
+            }
+            for (String ffprobeCandidate : FFPROBE_EXECUTABLE_CANDIDATES) {
+                Path localFfprobe = toolsDir.resolve(ffprobeCandidate);
+                if (Files.isRegularFile(localFfprobe)) {
+                    ffmpegPath = localFfmpeg.toAbsolutePath().toString();
+                    ffprobePath = localFfprobe.toAbsolutePath().toString();
+                    return true;
+                }
+            }
         }
 
         if (checkCommand("ffmpeg", "-version")
@@ -133,7 +153,7 @@ class DependencyManager {
 
     boolean checkWhisperModel(String modelName) {
         String resolvedName = normalizeModelName(modelName);
-        Path modelFile = getAppDir().resolve(MODELS_DIR).resolve("ggml-" + resolvedName + ".bin");
+        Path modelFile = getModelsDir().resolve("ggml-" + resolvedName + ".bin");
         if (Files.isRegularFile(modelFile)) {
             whisperModelPath = modelFile.toAbsolutePath().toString();
             return true;
@@ -158,6 +178,14 @@ class DependencyManager {
     }
 
     boolean installFFmpeg(boolean showProgress) {
+        if (isMac()) {
+            return installFfmpegWithHomebrew();
+        }
+        if (!isWindows()) {
+            emit("[Dependency] 目前僅支援在 Windows 自動下載 FFmpeg，或在 macOS 使用 Homebrew 安裝。");
+            return false;
+        }
+
         Path toolsDir = getAppDir().resolve(TOOLS_DIR);
         Path zipFile = toolsDir.resolve("ffmpeg.zip");
         String url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
@@ -202,6 +230,14 @@ class DependencyManager {
     }
 
     boolean installWhisper(boolean showProgress) {
+        if (isMac()) {
+            return installWhisperWithHomebrew();
+        }
+        if (!isWindows()) {
+            emit("[Dependency] 目前僅支援在 Windows 自動下載 Whisper.cpp，或在 macOS 使用 Homebrew 安裝。");
+            return false;
+        }
+
         Path toolsDir = getAppDir().resolve(TOOLS_DIR);
         Path zipFile = toolsDir.resolve("whisper.zip");
         String url = "https://github.com/ggerganov/whisper.cpp/releases/download/v1.5.4/whisper-cublas-12.2.0-bin-x64.zip";
@@ -251,7 +287,7 @@ class DependencyManager {
 
     boolean downloadWhisperModel(String modelName) {
         String resolvedName = normalizeModelName(modelName);
-        Path modelsDir = getAppDir().resolve(MODELS_DIR);
+        Path modelsDir = getModelsDir();
         Path modelFile = modelsDir.resolve("ggml-" + resolvedName + ".bin");
         String url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-" + resolvedName + ".bin";
 
@@ -259,11 +295,23 @@ class DependencyManager {
             emit("[Dependency] 下載 Whisper 模型：" + resolvedName + "...");
             Files.createDirectories(modelsDir);
 
-            String script = "$ProgressPreference='Continue'; Invoke-WebRequest -Uri '" + psQuote(url)
-                    + "' -OutFile '" + psQuote(modelFile.toString()) + "'";
-            if (!runPowerShell(script)) {
-                emit("[Dependency] Whisper 模型下載失敗。");
-                return false;
+            if (isWindows()) {
+                String script = "$ProgressPreference='Continue'; Invoke-WebRequest -Uri '" + psQuote(url)
+                        + "' -OutFile '" + psQuote(modelFile.toString()) + "'";
+                if (!runPowerShell(script)) {
+                    emit("[Dependency] Whisper 模型下載失敗。");
+                    return false;
+                }
+            } else {
+                CommandResult result = runCommand(Arrays.asList(
+                        "curl",
+                        "-L",
+                        "-o", modelFile.toString(),
+                        url));
+                if (result.exitCode != 0) {
+                    emit("[Dependency] Whisper 模型下載失敗。\n" + result.output.trim());
+                    return false;
+                }
             }
 
             whisperModelPath = modelFile.toAbsolutePath().toString();
@@ -299,6 +347,10 @@ class DependencyManager {
         return Paths.get(System.getProperty("user.dir", ".")).toAbsolutePath();
     }
 
+    private Path getModelsDir() {
+        return Paths.get(System.getProperty("user.home", "."), ".bigb", MODELS_DIR).toAbsolutePath();
+    }
+
     private boolean isCommandAvailable(List<String> command) {
         return runCommand(command).exitCode == 0;
     }
@@ -311,6 +363,9 @@ class DependencyManager {
     }
 
     private boolean runPowerShell(String script) {
+        if (!isWindows()) {
+            return false;
+        }
         CommandResult result = runCommand(Arrays.asList(
                 "powershell",
                 "-NoProfile",
@@ -332,6 +387,48 @@ class DependencyManager {
 
     private String psQuote(String text) {
         return text.replace("'", "''");
+    }
+
+    private boolean installFfmpegWithHomebrew() {
+        if (!checkCommand("brew", "--version")) {
+            emit("[Dependency] 找不到 Homebrew，無法自動安裝 FFmpeg。請先安裝 brew。\nhttps://brew.sh/");
+            return false;
+        }
+        emit("[Dependency] 使用 Homebrew 安裝 FFmpeg...");
+        CommandResult result = runCommand(Arrays.asList("brew", "install", "ffmpeg"));
+        if (result.exitCode != 0) {
+            emit("[Dependency] Homebrew 安裝 FFmpeg 失敗。\n" + result.output.trim());
+            return false;
+        }
+        emit("[Dependency] FFmpeg 安裝完成。");
+        return checkFFmpeg();
+    }
+
+    private boolean installWhisperWithHomebrew() {
+        if (!checkCommand("brew", "--version")) {
+            emit("[Dependency] 找不到 Homebrew，無法自動安裝 Whisper.cpp。請先安裝 brew。\nhttps://brew.sh/");
+            return false;
+        }
+        emit("[Dependency] 使用 Homebrew 安裝 Whisper.cpp...");
+        CommandResult result = runCommand(Arrays.asList("brew", "install", "whisper-cpp"));
+        if (result.exitCode != 0) {
+            emit("[Dependency] Homebrew 安裝 Whisper.cpp 失敗。\n" + result.output.trim());
+            return false;
+        }
+        emit("[Dependency] Whisper.cpp 安裝完成。");
+        return checkWhisper();
+    }
+
+    private boolean isWindows() {
+        return osName().contains("win");
+    }
+
+    private boolean isMac() {
+        return osName().contains("mac");
+    }
+
+    private String osName() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
     }
 
     private void emit(String message) {
