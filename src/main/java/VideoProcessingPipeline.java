@@ -242,6 +242,7 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             publish(PipelineEvent.status("狀態：分析 " + label + " 完成", maxProgress));
 
             boolean isPreviewClip = "Preview".equalsIgnoreCase(label);
+            double previewCountdownEnd = isPreviewClip ? analyzer.findPreviewCountdownEnd() : 0.0;
             double rawStart = isPreviewClip
                     ? analyzer.findPreviewStartKeyword(request.actor.startKeywords)
                     : analyzer.findStartKeyword(request.actor.startKeywords);
@@ -276,14 +277,20 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                     trimStart = silenceDetector.getFirstNonSilentPointAfter(globalKeywordStart + 0.1);
                     trimStartMode = "keyword+silence";
                 } else {
-                    previewCueTailPadding = 0.30;
-                    previewCueBoundary = silenceDetector.getBestSpeechStartAfter(globalKeywordStart, 1.2, 0.12);
-                    if (previewCueBoundary > globalKeywordStart + 0.05) {
-                        trimStart = Math.min(duration, Math.max(previewCueBoundary, globalKeywordStart + previewCueTailPadding));
-                        trimStartMode = "keyword-boundary+tail";
+                    if (previewCountdownEnd > 0.0) {
+                        previewCueTailPadding = 0.45;
+                        trimStart = Math.min(duration, previewCountdownEnd + previewCueTailPadding);
+                        trimStartMode = "countdown-clear";
                     } else {
-                        trimStart = Math.min(duration, globalKeywordStart + Math.max(0.35, previewCueTailPadding));
-                        trimStartMode = "keyword-tail-fallback";
+                        previewCueTailPadding = 0.30;
+                        previewCueBoundary = silenceDetector.getBestSpeechStartAfter(globalKeywordStart, 1.2, 0.12);
+                        if (previewCueBoundary > globalKeywordStart + 0.05) {
+                            trimStart = Math.min(duration, Math.max(previewCueBoundary, globalKeywordStart + previewCueTailPadding));
+                            trimStartMode = "keyword-boundary+tail";
+                        } else {
+                            trimStart = Math.min(duration, globalKeywordStart + Math.max(0.35, previewCueTailPadding));
+                            trimStartMode = "keyword-tail-fallback";
+                        }
                     }
                 }
             } else {
@@ -373,6 +380,7 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                     + ", p1=" + formatSeconds(p1)
                     + ", p2=" + formatSeconds(p2)
                     + ", p3=" + formatSeconds(p3)
+                    + ", countdownEnd=" + formatSeconds(previewCountdownEnd)
                     + ", cueBoundary=" + formatSeconds(previewCueBoundary)
                     + ", cueTailPadding=" + formatSeconds(previewCueTailPadding)
                     + ", trimStart=" + formatSeconds(trimStart)
@@ -735,10 +743,8 @@ class TranscriptionAnalyzer {
         return findStartKeyword(Arrays.asList("3", "2"));
     }
 
-    double findPreviewStartKeyword(List<String> keywords) {
-        List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("3", "2", "32"));
+    double findPreviewCountdownEnd() {
         double countdownMatch = -1.0;
-        double keywordMatch = -1.0;
         for (TranscriptionSegment segment : segments) {
             if (segment.start > 6.0) {
                 break;
@@ -753,6 +759,23 @@ class TranscriptionAnalyzer {
                     || normalizedSegmentText.contains("323")) {
                 countdownMatch = segment.end;
             }
+        }
+        return countdownMatch < 0.0 ? 0.0 : countdownMatch;
+    }
+
+    double findPreviewStartKeyword(List<String> keywords) {
+        List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("3", "2", "32"));
+        double countdownMatch = findPreviewCountdownEnd();
+        double keywordMatch = -1.0;
+        for (TranscriptionSegment segment : segments) {
+            if (segment.start > 6.0) {
+                break;
+            }
+            double duration = segment.end - segment.start;
+            if (duration > 5.0) {
+                continue;
+            }
+            String normalizedSegmentText = normalizeComparableText(segment.text);
             for (String keyword : resolvedKeywords) {
                 if (normalizedSegmentText.contains(normalizeComparableText(keyword))) {
                     keywordMatch = segment.end;
