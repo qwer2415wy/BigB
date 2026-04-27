@@ -1,5 +1,9 @@
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,8 +36,12 @@ class DependencyManager {
 
     interface ProgressListener {
         void onMessage(String message);
+
+        default void onProgress(String label, int percent) {
+        }
     }
 
+    private static final String BIGB_DIR = ".bigb";
     private static final String TOOLS_DIR = "tools";
     private static final String MODELS_DIR = "models";
 
@@ -107,8 +115,7 @@ class DependencyManager {
     }
 
     boolean checkFFmpeg() {
-        Path appDir = getAppDir();
-        Path toolsDir = appDir.resolve(TOOLS_DIR);
+        Path toolsDir = getToolsDir();
         for (String ffmpegCandidate : FFmpeg_EXECUTABLE_CANDIDATES) {
             Path localFfmpeg = toolsDir.resolve(ffmpegCandidate);
             if (!Files.isRegularFile(localFfmpeg)) {
@@ -134,9 +141,9 @@ class DependencyManager {
     }
 
     boolean checkWhisper() {
-        Path appDir = getAppDir();
+        Path toolsDir = getToolsDir();
         for (String candidate : WHISPER_EXECUTABLE_CANDIDATES) {
-            Path localWhisper = appDir.resolve(TOOLS_DIR).resolve(candidate);
+            Path localWhisper = toolsDir.resolve(candidate);
             if (Files.isRegularFile(localWhisper)) {
                 whisperPath = localWhisper.toAbsolutePath().toString();
                 return true;
@@ -186,18 +193,16 @@ class DependencyManager {
             return false;
         }
 
-        Path toolsDir = getAppDir().resolve(TOOLS_DIR);
+        Path toolsDir = getToolsDir();
         Path zipFile = toolsDir.resolve("ffmpeg.zip");
-        String url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+        String url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 
         try {
             emit("[Dependency] 開始安裝 FFmpeg...");
             Files.createDirectories(toolsDir);
 
             emit("[Dependency] 下載 FFmpeg 壓縮檔...");
-            String downloadScript = "$ProgressPreference='" + (showProgress ? "Continue" : "SilentlyContinue") + "'; "
-                    + "Invoke-WebRequest -Uri '" + psQuote(url) + "' -OutFile '" + psQuote(zipFile.toString()) + "'";
-            if (!runPowerShell(downloadScript)) {
+            if (!downloadFile(url, zipFile, "FFmpeg 壓縮檔", showProgress)) {
                 emit("[Dependency] FFmpeg 下載失敗。");
                 return false;
             }
@@ -238,7 +243,7 @@ class DependencyManager {
             return false;
         }
 
-        Path toolsDir = getAppDir().resolve(TOOLS_DIR);
+        Path toolsDir = getToolsDir();
         Path zipFile = toolsDir.resolve("whisper.zip");
         String url = "https://github.com/ggerganov/whisper.cpp/releases/download/v1.5.4/whisper-cublas-12.2.0-bin-x64.zip";
 
@@ -247,9 +252,7 @@ class DependencyManager {
             Files.createDirectories(toolsDir);
 
             emit("[Dependency] 下載 Whisper.cpp 壓縮檔...");
-            String downloadScript = "$ProgressPreference='" + (showProgress ? "Continue" : "SilentlyContinue") + "'; "
-                    + "Invoke-WebRequest -Uri '" + psQuote(url) + "' -OutFile '" + psQuote(zipFile.toString()) + "'";
-            if (!runPowerShell(downloadScript)) {
+            if (!downloadFile(url, zipFile, "Whisper.cpp 壓縮檔", showProgress)) {
                 emit("[Dependency] Whisper.cpp 下載失敗。");
                 return false;
             }
@@ -296,9 +299,7 @@ class DependencyManager {
             Files.createDirectories(modelsDir);
 
             if (isWindows()) {
-                String script = "$ProgressPreference='Continue'; Invoke-WebRequest -Uri '" + psQuote(url)
-                        + "' -OutFile '" + psQuote(modelFile.toString()) + "'";
-                if (!runPowerShell(script)) {
+                if (!downloadFile(url, modelFile, "Whisper 模型 " + resolvedName, true)) {
                     emit("[Dependency] Whisper 模型下載失敗。");
                     return false;
                 }
@@ -343,12 +344,20 @@ class DependencyManager {
         return modelName == null || modelName.trim().isEmpty() ? "base" : modelName.trim();
     }
 
-    private Path getAppDir() {
-        return Paths.get(System.getProperty("user.dir", ".")).toAbsolutePath();
+    String getToolsDirectoryPath() {
+        return getToolsDir().toString();
+    }
+
+    private Path getBigBDir() {
+        return Paths.get(System.getProperty("user.home", "."), BIGB_DIR).toAbsolutePath();
+    }
+
+    private Path getToolsDir() {
+        return getBigBDir().resolve(TOOLS_DIR);
     }
 
     private Path getModelsDir() {
-        return Paths.get(System.getProperty("user.home", "."), ".bigb", MODELS_DIR).toAbsolutePath();
+        return getBigBDir().resolve(MODELS_DIR);
     }
 
     private boolean isCommandAvailable(List<String> command) {
@@ -387,6 +396,154 @@ class DependencyManager {
 
     private String psQuote(String text) {
         return text.replace("'", "''");
+    }
+
+    private boolean downloadFile(String url, Path outputFile, String label, boolean showProgress) {
+        Path parent = outputFile.getParent();
+        Path tempFile = outputFile.resolveSibling(outputFile.getFileName().toString() + ".part");
+        try {
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+
+            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setRequestProperty("User-Agent", "BigB/1.0");
+            connection.connect();
+
+            int statusCode = connection.getResponseCode();
+            if (statusCode >= 400) {
+                emit("[Dependency] " + label + " 下載失敗，HTTP " + statusCode);
+                return false;
+            }
+
+            long totalBytes = connection.getContentLengthLong();
+            DownloadProgressState progressState = new DownloadProgressState();
+            progressState.startedAtNanos = System.nanoTime();
+            emitDownloadProgress(label, 0L, totalBytes, showProgress, progressState);
+
+            try (InputStream inputStream = connection.getInputStream();
+                 OutputStream outputStream = Files.newOutputStream(tempFile)) {
+                byte[] buffer = new byte[8192];
+                long downloadedBytes = 0L;
+                int length;
+                while ((length = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, length);
+                    downloadedBytes += length;
+                    emitDownloadProgress(label, downloadedBytes, totalBytes, showProgress, progressState);
+                }
+            } finally {
+                connection.disconnect();
+            }
+
+            Files.move(tempFile, outputFile, StandardCopyOption.REPLACE_EXISTING);
+            emitDownloadProgress(label, totalBytes > 0 ? totalBytes : Files.size(outputFile), totalBytes, showProgress, progressState);
+            emit("[Dependency] " + label + " 下載完成。");
+            return true;
+        } catch (IOException exception) {
+            try {
+                Files.deleteIfExists(tempFile);
+            } catch (IOException ignored) {
+                // Ignore cleanup failures and surface the original error.
+            }
+            emit("[Dependency] " + label + " 下載失敗：" + exception.getMessage());
+            return false;
+        }
+    }
+
+    private void emitDownloadProgress(
+            String label,
+            long downloadedBytes,
+            long totalBytes,
+            boolean showProgress,
+            DownloadProgressState progressState) {
+        if (!showProgress) {
+            return;
+        }
+
+        long now = System.nanoTime();
+        long startedAt = progressState.startedAtNanos > 0L ? progressState.startedAtNanos : now;
+        long elapsedNanos = Math.max(1L, now - startedAt);
+        double bytesPerSecond = downloadedBytes <= 0L
+                ? 0.0
+                : downloadedBytes / (elapsedNanos / 1_000_000_000.0);
+
+        if (totalBytes > 0L) {
+            int percent = (int) Math.min(100L, Math.round((downloadedBytes * 100.0) / totalBytes));
+            boolean shouldLog = percent != progressState.lastPercent
+                    || now - progressState.lastLogAtNanos >= 1_000_000_000L;
+            if (shouldLog) {
+                emitProgress(label, percent);
+                emit(String.format(
+                        Locale.US,
+                        "[Dependency] %s 下載中... %d%% (%s / %s, %s, ETA %s)",
+                        label,
+                        percent,
+                        humanReadableSize(downloadedBytes),
+                        humanReadableSize(totalBytes),
+                        humanReadableRate(bytesPerSecond),
+                        formatEta(totalBytes - downloadedBytes, bytesPerSecond)));
+                progressState.lastPercent = percent;
+                progressState.lastLogAtNanos = now;
+            }
+            return;
+        }
+
+        long downloadedMb = downloadedBytes / (1024L * 1024L);
+        boolean shouldLog = downloadedMb != progressState.lastMegabytes
+                || now - progressState.lastLogAtNanos >= 1_000_000_000L;
+        if (shouldLog) {
+            emit(String.format(
+                    Locale.US,
+                    "[Dependency] %s 下載中... %s (%s)",
+                    label,
+                    humanReadableSize(downloadedBytes),
+                    humanReadableRate(bytesPerSecond)));
+            progressState.lastMegabytes = downloadedMb;
+            progressState.lastLogAtNanos = now;
+        }
+    }
+
+    private String humanReadableSize(long bytes) {
+        if (bytes <= 0L) {
+            return "0 B";
+        }
+
+        double value = bytes;
+        String[] units = {"B", "KB", "MB", "GB"};
+        int unitIndex = 0;
+        while (value >= 1024.0 && unitIndex < units.length - 1) {
+            value /= 1024.0;
+            unitIndex++;
+        }
+        return String.format(Locale.US, unitIndex == 0 ? "%.0f %s" : "%.1f %s", value, units[unitIndex]);
+    }
+
+    private String humanReadableRate(double bytesPerSecond) {
+        if (bytesPerSecond <= 0.0) {
+            return "計算中";
+        }
+        return humanReadableSize(Math.round(bytesPerSecond)) + "/s";
+    }
+
+    private String formatEta(long remainingBytes, double bytesPerSecond) {
+        if (remainingBytes <= 0L) {
+            return "00:00";
+        }
+        if (bytesPerSecond <= 0.0) {
+            return "--:--";
+        }
+
+        long seconds = Math.max(0L, Math.round(remainingBytes / bytesPerSecond));
+        long hours = seconds / 3600L;
+        long minutes = (seconds % 3600L) / 60L;
+        long secs = seconds % 60L;
+        if (hours > 0L) {
+            return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, secs);
+        }
+        return String.format(Locale.US, "%02d:%02d", minutes, secs);
     }
 
     private boolean installFfmpegWithHomebrew() {
@@ -434,6 +591,12 @@ class DependencyManager {
     private void emit(String message) {
         if (progressListener != null && message != null && !message.isEmpty()) {
             progressListener.onMessage(message);
+        }
+    }
+
+    private void emitProgress(String label, int percent) {
+        if (progressListener != null && label != null && !label.isEmpty()) {
+            progressListener.onProgress(label, Math.max(0, Math.min(100, percent)));
         }
     }
 
@@ -503,5 +666,12 @@ class DependencyManager {
             this.exitCode = exitCode;
             this.output = output == null ? "" : output;
         }
+    }
+
+    private static class DownloadProgressState {
+        long startedAtNanos;
+        long lastLogAtNanos;
+        long lastMegabytes = -1L;
+        int lastPercent = -1;
     }
 }

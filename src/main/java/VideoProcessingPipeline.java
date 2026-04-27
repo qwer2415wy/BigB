@@ -44,7 +44,18 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
         publish(PipelineEvent.log("使用演員：" + request.actor));
 
         DependencyManager dependencyManager = new DependencyManager();
-        dependencyManager.setProgressListener(message -> publish(PipelineEvent.log(message)));
+        dependencyManager.setProgressListener(new DependencyManager.ProgressListener() {
+            @Override
+            public void onMessage(String message) {
+                publish(PipelineEvent.log(message));
+            }
+
+            @Override
+            public void onProgress(String label, int percent) {
+                int mappedProgress = 8 + (int) Math.round(percent * 0.22);
+                publish(PipelineEvent.status("狀態：" + label + " " + percent + "%", mappedProgress));
+            }
+        });
 
         publishStepStatus(2, totalSteps, "檢查依賴", 8);
         autoPrepareDependencies(dependencyManager);
@@ -299,7 +310,8 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
         if (!status.ffmpegReady) {
             throw new IllegalStateException(
                     "找不到 ffmpeg / ffprobe，且自動安裝失敗。"
-                            + "\n請確認網路可用，或手動將 ffmpeg.exe / ffprobe.exe 放到專案的 tools 資料夾。");
+                            + "\n請確認網路可用，或手動將 ffmpeg.exe / ffprobe.exe 放到 "
+                            + dependencyManager.getToolsDirectoryPath() + "。");
         }
 
         if (status.whisperReady()) {

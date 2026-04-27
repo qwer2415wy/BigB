@@ -51,10 +51,7 @@ public class Main {
             AppFonts.configureDefaults();
             AppIconFactory.installAppIcon();
 
-            DependencyManager dependencyManager = new DependencyManager();
-            DependencyManager.DependencyStatus dependencyStatus = dependencyManager.probeDependencies();
-
-            VideoWorkflowFrame frame = new VideoWorkflowFrame(dependencyStatus);
+            DependencyBootstrapFrame frame = new DependencyBootstrapFrame();
             frame.setVisible(true);
         });
     }
@@ -91,6 +88,165 @@ class CrashReporter {
     }
 }
 
+class DependencyBootstrapFrame extends JFrame {
+    private JLabel statusLabel;
+    private JProgressBar progressBar;
+    private JTextArea logArea;
+
+    DependencyBootstrapFrame() {
+        super("BigB 啟動中");
+
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setMinimumSize(new Dimension(560, 360));
+        setIconImage(AppIconFactory.createAppIconImage(256));
+
+        JPanel root = new GradientPanel();
+        root.setLayout(new BorderLayout(16, 16));
+        root.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        root.add(createHeader(), BorderLayout.NORTH);
+        root.add(createCenterPanel(), BorderLayout.CENTER);
+        root.add(createStatusPanel(), BorderLayout.SOUTH);
+
+        setContentPane(root);
+        pack();
+        setLocationRelativeTo(null);
+
+        appendLog("正在安裝程式依賴，請稍候...");
+        updateStatus("正在安裝程式依賴", 0);
+        installDependencies();
+    }
+
+    private JPanel createHeader() {
+        JPanel panel = new JPanel(new BorderLayout(8, 6));
+        panel.setOpaque(false);
+
+        JLabel title = new JLabel("正在安裝程式依賴");
+        title.setFont(AppFonts.display(Font.BOLD, 28));
+        title.setForeground(new Color(248, 246, 235));
+
+        JLabel subtitle = new JLabel("確認依賴完成後，才會進入主頁。");
+        subtitle.setFont(AppFonts.ui(Font.PLAIN, 14));
+        subtitle.setForeground(new Color(230, 226, 212));
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(subtitle, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel createCenterPanel() {
+        JPanel card = new JPanel(new BorderLayout(12, 12));
+        card.setOpaque(true);
+        card.setBackground(new Color(246, 239, 217));
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(200, 184, 146)),
+                BorderFactory.createEmptyBorder(18, 18, 18, 18)));
+
+        logArea = new JTextArea();
+        logArea.setEditable(false);
+        logArea.setLineWrap(true);
+        logArea.setWrapStyleWord(true);
+        logArea.setFont(AppFonts.ui(Font.PLAIN, 13));
+        logArea.setForeground(new Color(236, 236, 224));
+        logArea.setBackground(new Color(22, 31, 33));
+        logArea.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
+        JScrollPane scrollPane = new JScrollPane(logArea);
+        scrollPane.setBorder(BorderFactory.createLineBorder(new Color(69, 85, 80)));
+        scrollPane.setPreferredSize(new Dimension(480, 160));
+
+        card.add(scrollPane, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel createStatusPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 0));
+        panel.setOpaque(false);
+
+        statusLabel = new JLabel("狀態：準備中");
+        statusLabel.setFont(AppFonts.ui(Font.BOLD, 13));
+        statusLabel.setForeground(new Color(236, 232, 214));
+
+        progressBar = new JProgressBar();
+        progressBar.setStringPainted(true);
+        progressBar.setString("0%");
+        progressBar.setValue(0);
+
+        panel.add(statusLabel, BorderLayout.WEST);
+        panel.add(progressBar, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void installDependencies() {
+        new SwingWorker<DependencyManager.DependencyStatus, Void>() {
+            @Override
+            protected DependencyManager.DependencyStatus doInBackground() {
+                DependencyManager dependencyManager = new DependencyManager();
+                dependencyManager.setProgressListener(new DependencyManager.ProgressListener() {
+                    @Override
+                    public void onMessage(String message) {
+                        // Keep startup messaging generic for users.
+                    }
+
+                    @Override
+                    public void onProgress(String label, int percent) {
+                        SwingUtilities.invokeLater(() -> updateStatus("正在安裝程式依賴", percent));
+                    }
+                });
+                return dependencyManager.ensureDependencies(true, "base", true);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    DependencyManager.DependencyStatus status = get();
+                    if (status.ffmpegReady && status.whisperReady()) {
+                        updateStatus("程式依賴安裝完成", 100);
+                        appendLog("程式依賴安裝完成，正在進入主頁...");
+
+                        SwingUtilities.invokeLater(() -> {
+                            VideoWorkflowFrame frame = new VideoWorkflowFrame(status);
+                            frame.setVisible(true);
+                            dispose();
+                        });
+                        return;
+                    }
+
+                    updateStatus("程式依賴尚未完成", 0);
+                    appendLog("程式依賴尚未安裝完成，請檢查網路連線後重新啟動。");
+                } catch (Exception exception) {
+                    updateStatus("程式依賴安裝失敗", 0);
+                    appendLog("程式依賴安裝失敗：" + normalizeExceptionMessage(exception));
+                }
+            }
+        }.execute();
+    }
+
+    private void updateStatus(String text, int progress) {
+        statusLabel.setText("狀態：" + text);
+        progressBar.setValue(progress);
+        progressBar.setString(progress + "%");
+    }
+
+    private void appendLog(String line) {
+        if (!logArea.getText().isEmpty()) {
+            logArea.append("\n");
+        }
+        logArea.append(line == null ? "" : line);
+        logArea.setCaretPosition(logArea.getDocument().getLength());
+    }
+
+    private String normalizeExceptionMessage(Exception exception) {
+        if (exception == null) {
+            return "未知錯誤";
+        }
+        if (exception.getMessage() == null || exception.getMessage().trim().isEmpty()) {
+            return exception.toString();
+        }
+        return exception.getMessage();
+    }
+}
+
 class VideoWorkflowFrame extends JFrame {
     private static final Path RUN_LOG_PATH = new File("last-run.log").toPath();
 
@@ -120,7 +276,6 @@ class VideoWorkflowFrame extends JFrame {
 
         setContentPane(root);
         announceDependencyStatus();
-        warmUpMissingDependencies();
         syncStartButtonState();
         pack();
         fitWindowToScreen();
@@ -435,17 +590,28 @@ class VideoWorkflowFrame extends JFrame {
     }
 
     private void warmUpMissingDependencies() {
-        if (!dependencyStatus.whisperBinaryReady || dependencyStatus.whisperModelReady) {
+        if (dependencyStatus.ffmpegReady && dependencyStatus.whisperReady()) {
             return;
         }
 
-        appendLog("[Startup] 偵測到缺少 Whisper 模型，開始背景下載...");
-        new SwingWorker<Boolean, String>() {
+        appendLog("[Startup] 偵測到缺少依賴，開始背景補齊 FFmpeg / Whisper...");
+        new SwingWorker<DependencyManager.DependencyStatus, String>() {
             @Override
-            protected Boolean doInBackground() {
+            protected DependencyManager.DependencyStatus doInBackground() {
                 DependencyManager dependencyManager = new DependencyManager();
-                dependencyManager.setProgressListener(this::publish);
-                return dependencyManager.downloadWhisperModel("base");
+                dependencyManager.setProgressListener(new DependencyManager.ProgressListener() {
+                    @Override
+                    public void onMessage(String message) {
+                        publish(message);
+                    }
+
+                    @Override
+                    public void onProgress(String label, int percent) {
+                        SwingUtilities.invokeLater(() ->
+                                updateProcessingState("狀態：" + label + " " + percent + "%", Math.max(1, Math.min(45, percent / 2))));
+                    }
+                });
+                return dependencyManager.ensureDependencies(true, "base", true);
             }
 
             @Override
@@ -458,19 +624,29 @@ class VideoWorkflowFrame extends JFrame {
             @Override
             protected void done() {
                 try {
-                    if (Boolean.TRUE.equals(get())) {
-                        appendLog("[Startup] Whisper 模型背景下載完成。重新開始處理時即可直接使用。");
+                    DependencyManager.DependencyStatus status = get();
+                    if (status.ffmpegReady && status.whisperReady()) {
+                        updateProcessingState("狀態：依賴掃描完成，可開始處理", 0);
+                        appendLog("[Startup] FFmpeg / Whisper 背景補齊完成。重新開始處理時即可直接使用。");
                     } else {
-                        appendLog("[Startup] Whisper 模型背景下載失敗，開始處理時會再嘗試一次。");
+                        updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
+                        if (!status.ffmpegReady) {
+                            appendLog("[Startup] FFmpeg 背景補齊未完成，開始處理時會再嘗試一次。");
+                        }
+                        if (!status.whisperBinaryReady || !status.whisperModelReady) {
+                            appendLog("[Startup] Whisper 背景補齊未完成，開始處理時會再嘗試一次。");
+                        }
                     }
                 } catch (Exception exception) {
-                    appendLog("[Startup] Whisper 模型背景下載失敗：" + normalizeExceptionMessage(exception));
+                    updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
+                    appendLog("[Startup] 依賴背景補齊失敗：" + normalizeExceptionMessage(exception));
                 }
             }
         }.execute();
     }
 
     private void appendMissingFfmpegDetails() {
+        String toolsPath = new DependencyManager().getToolsDirectoryPath();
         boolean ffmpegFound = dependencyStatus.ffmpegCommandReady;
         boolean ffprobeFound = dependencyStatus.ffprobeCommandReady;
 
@@ -482,18 +658,18 @@ class VideoWorkflowFrame extends JFrame {
 
         if (ffmpegFound && !ffprobeFound) {
             appendLog("提示：已找到 ffmpeg，但找不到 ffprobe。");
-            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffprobe.exe 放到 tools。");
+            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffprobe.exe 放到 " + toolsPath + "。");
             return;
         }
 
         if (!ffmpegFound && ffprobeFound) {
             appendLog("提示：已找到 ffprobe，但找不到 ffmpeg。");
-            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffmpeg.exe 放到 tools。");
+            appendLog("開始處理時會嘗試自動下載完整 FFmpeg；也可以手動把 ffmpeg.exe 放到 " + toolsPath + "。");
             return;
         }
 
         appendLog("提示：目前找不到 ffmpeg 與 ffprobe。");
-        appendLog("開始處理時程式會自動下載，或你也可以把 ffmpeg.exe / ffprobe.exe 放到 tools 資料夾。");
+        appendLog("開始處理時程式會自動下載，或你也可以把 ffmpeg.exe / ffprobe.exe 放到 " + toolsPath + "。");
     }
 }
 
