@@ -62,6 +62,7 @@ class InputMaterialPanel extends JPanel {
         super(new GridBagLayout());
         setOpaque(false);
         buildLayout();
+        loadLastActorConfigIfPresent();
         updateStatus();
     }
 
@@ -323,6 +324,7 @@ class InputMaterialPanel extends JPanel {
         actorConfigFile = editorPanel.getCurrentFile();
         actorConfigDirty = editorPanel.isDirty();
         actorConfigs = copyActors(editorPanel.getActorConfigs());
+        ActorConfigMemory.remember(actorConfigFile);
         refreshActorConfigView();
         updateStatus();
     }
@@ -332,6 +334,24 @@ class InputMaterialPanel extends JPanel {
         previewVideoOk = result.ok();
         previewCheckLabel.setText("預告片格式：" + result.message());
         previewCheckLabel.setForeground(result.ok() ? new Color(43, 92, 59) : new Color(150, 45, 35));
+    }
+
+    private void loadLastActorConfigIfPresent() {
+        File remembered = ActorConfigMemory.load();
+        if (remembered == null || !remembered.isFile()) {
+            return;
+        }
+        try {
+            actorConfigFile = remembered;
+            actorConfigDirty = false;
+            actorConfigs = copyActors(ActorConfigStore.load(remembered));
+            refreshActorConfigView();
+        } catch (IOException exception) {
+            actorConfigFile = null;
+            actorConfigDirty = false;
+            actorConfigs = new ArrayList<>();
+            refreshActorConfigView("無法載入上次的演員設定檔", false);
+        }
     }
 
     private void validateMainVideoFile(File file) {
@@ -603,5 +623,35 @@ class FileDialogMemory {
         }
         File parent = file.getParentFile();
         return parent != null && parent.isDirectory() ? parent : null;
+    }
+}
+
+class ActorConfigMemory {
+    private static final Preferences PREFS = Preferences.userNodeForPackage(ActorConfigMemory.class);
+    private static final String KEY_LAST_ACTOR_CONFIG = "actorConfig.lastFile";
+
+    static File load() {
+        try {
+            String path = PREFS.get(KEY_LAST_ACTOR_CONFIG, null);
+            if (path == null || path.trim().isEmpty()) {
+                return null;
+            }
+            File file = new File(path);
+            return file.isFile() ? file : null;
+        } catch (SecurityException ignored) {
+            return null;
+        }
+    }
+
+    static void remember(File file) {
+        try {
+            if (file == null || !file.isFile()) {
+                PREFS.remove(KEY_LAST_ACTOR_CONFIG);
+                return;
+            }
+            PREFS.put(KEY_LAST_ACTOR_CONFIG, file.getAbsolutePath());
+        } catch (SecurityException ignored) {
+            // Best effort only.
+        }
     }
 }

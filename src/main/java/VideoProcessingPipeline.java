@@ -171,6 +171,9 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
 
         publish(PipelineEvent.log("--- 分析 " + label + " ---"));
         double duration = probeDuration(video, dependencyManager.getFFprobePath());
+        final double headSize = 5.0;
+        final double tailSize = 10.0;
+        boolean isLong = duration > (headSize + tailSize + 5.0);
         publish(PipelineEvent.log(label + " 長度：" + formatSeconds(duration)));
 
         TranscriptionAnalyzer analyzer = new TranscriptionAnalyzer();
@@ -183,14 +186,29 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                 tempWav = File.createTempFile("bigb_" + label.toLowerCase(Locale.ROOT) + "_", ".wav");
                 whisperJson = new File(tempWav.getAbsolutePath() + ".json");
 
-                CommandResult extractResult = runProcess(Arrays.asList(
-                        dependencyManager.getFFmpegPath(),
-                        "-y",
-                        "-i", video.getAbsolutePath(),
-                        "-ar", "16000",
-                        "-ac", "1",
-                        "-c:a", "pcm_s16le",
-                        tempWav.getAbsolutePath()));
+                List<String> extractCommand = new ArrayList<>();
+                extractCommand.add(dependencyManager.getFFmpegPath());
+                extractCommand.add("-y");
+                extractCommand.add("-i");
+                extractCommand.add(video.getAbsolutePath());
+                if (isLong) {
+                    extractCommand.add("-filter_complex");
+                    extractCommand.add("[0:a]atrim=start=0:end=" + String.format(Locale.US, "%.3f", headSize) + "[h];"
+                            + "[0:a]atrim=start=" + String.format(Locale.US, "%.3f", duration - tailSize)
+                            + ":end=" + String.format(Locale.US, "%.3f", duration) + "[t];"
+                            + "[h][t]concat=n=2:v=0:a=1[outa]");
+                    extractCommand.add("-map");
+                    extractCommand.add("[outa]");
+                }
+                extractCommand.add("-ar");
+                extractCommand.add("16000");
+                extractCommand.add("-ac");
+                extractCommand.add("1");
+                extractCommand.add("-c:a");
+                extractCommand.add("pcm_s16le");
+                extractCommand.add(tempWav.getAbsolutePath());
+
+                CommandResult extractResult = runProcess(extractCommand);
                 requireSuccess(extractResult, label + " 音訊抽取", 20);
                 publish(PipelineEvent.log(label + "：已抽出音訊 wav。"));
 
@@ -199,6 +217,7 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                         "-m", dependencyManager.getWhisperModelPath(),
                         "-f", tempWav.getAbsolutePath(),
                         "-oj",
+                        "-ml", "1",
                         "-sow",
                         "-l", "zh",
                         "--prompt", "這是繁體中文影片，請保留口語與片頭片尾關鍵字。"));
@@ -222,15 +241,122 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             silenceDetector.parseLog(silenceResult.output);
             publish(PipelineEvent.status("狀態：分析 " + label + " 完成", maxProgress));
 
-            double rawStart = analyzer.findStartKeyword(request.actor.startKeywords);
+            boolean isPreviewClip = "Preview".equalsIgnoreCase(label);
+            double rawStart = isPreviewClip
+                    ? analyzer.findPreviewStartKeyword(request.actor.startKeywords)
+                    : analyzer.findStartKeyword(request.actor.startKeywords);
             double rawEnd = analyzer.findEndKeyword(request.actor.endKeywords);
+            if (rawStart <= 0.0 && rawEnd <= 0.0) {
+                publish(PipelineEvent.log(label + " transcript sample: " + analyzer.describeSampleSegments(6)));
+            }
 
-            double trimStart = rawStart > 0.0
-                    ? silenceDetector.getFirstNonSilentPointAfter(rawStart + 0.1)
-                    : silenceDetector.getFirstNonSilentPointAfter(0.0);
+            double globalKeywordStart = rawStart;
+            double globalKeywordEnd = rawEnd;
+            if (isLong) {
+                if (rawStart > headSize) {
+                    globalKeywordStart = (rawStart - headSize) + (duration - tailSize);
+                }
+                if (rawEnd > headSize) {
+                    globalKeywordEnd = (rawEnd - headSize) + (duration - tailSize);
+                } else if (rawEnd > 0.0) {
+                    globalKeywordEnd = rawEnd;
+                }
+            }
 
-            double searchEnd = rawEnd > 0.0 ? rawEnd : duration;
-            double trimEnd = silenceDetector.getLastNonSilentPointBefore(searchEnd, trimStart);
+            double p1 = silenceDetector.getFirstNonSilentPointAfter(0.0);
+            double p2 = silenceDetector.getFirstNonSilentPointAfter(p1 + 0.2);
+            double p3 = silenceDetector.getFirstNonSilentPointAfter(p2 + 0.2);
+
+            double trimStart;
+            double previewCueBoundary = -1.0;
+            double previewCueTailPadding = 0.0;
+            String trimStartMode;
+            if (globalKeywordStart > 0.0 && (!isLong || globalKeywordStart < headSize)) {
+                if (isLong) {
+                    trimStart = silenceDetector.getFirstNonSilentPointAfter(globalKeywordStart + 0.1);
+                    trimStartMode = "keyword+silence";
+                } else {
+                    previewCueTailPadding = 0.30;
+                    previewCueBoundary = silenceDetector.getBestSpeechStartAfter(globalKeywordStart, 1.2, 0.12);
+                    if (previewCueBoundary > globalKeywordStart + 0.05) {
+                        trimStart = Math.min(duration, Math.max(previewCueBoundary, globalKeywordStart + previewCueTailPadding));
+                        trimStartMode = "keyword-boundary+tail";
+                    } else {
+                        trimStart = Math.min(duration, globalKeywordStart + Math.max(0.35, previewCueTailPadding));
+                        trimStartMode = "keyword-tail-fallback";
+                    }
+                }
+            } else {
+                trimStart = (p3 < headSize && p3 > 0.0)
+                        ? p3
+                        : ((p2 < headSize && p2 > 0.0) ? p2 : p1);
+                trimStartMode = "fallback";
+            }
+
+            List<TranscriptionSegment> segments = analyzer.getSegments();
+            if (!segments.isEmpty()) {
+                TranscriptionSegment lastSegment = segments.get(segments.size() - 1);
+                double globalLastStart = lastSegment.start;
+                if (isLong && lastSegment.start > headSize) {
+                    globalLastStart = (lastSegment.start - headSize) + (duration - tailSize);
+                }
+                if (globalLastStart > (duration - 3.0)
+                        && (lastSegment.text.contains("好") || lastSegment.text.contains("OK"))) {
+                    if (globalKeywordEnd == 0.0 || globalKeywordEnd > globalLastStart) {
+                        globalKeywordEnd = globalLastStart;
+                    }
+                }
+            }
+
+            if (!segments.isEmpty()) {
+                TranscriptionSegment lastSegment = segments.get(segments.size() - 1);
+                double globalLastStart = lastSegment.start;
+                double globalLastEnd = lastSegment.end;
+                if (isLong && lastSegment.start > headSize) {
+                    globalLastStart = (lastSegment.start - headSize) + (duration - tailSize);
+                }
+                if (isLong && lastSegment.end > headSize) {
+                    globalLastEnd = (lastSegment.end - headSize) + (duration - tailSize);
+                }
+                if (globalLastStart > (duration - 3.0)) {
+                    String normalizedLastSegment = normalizeComparableText(lastSegment.text);
+                    if (normalizedLastSegment.contains("好")
+                            || normalizedLastSegment.contains("好的")
+                            || normalizedLastSegment.contains("ok")) {
+                        if (globalKeywordEnd == 0.0 || globalKeywordEnd > globalLastStart) {
+                            globalKeywordEnd = globalLastStart;
+                        }
+                    }
+                }
+                if (!isLong && globalKeywordEnd <= 0.0) {
+                    String normalizedLastSegment = normalizeComparableText(lastSegment.text);
+                    if (globalLastEnd > (duration - 0.8)
+                            && (normalizedLastSegment.contains("好")
+                            || normalizedLastSegment.contains("好的")
+                            || normalizedLastSegment.contains("ok"))) {
+                        globalKeywordEnd = globalLastStart;
+                    }
+                }
+            }
+
+            boolean useKeywordBoundForShortPreview = !isLong && globalKeywordEnd > trimStart;
+            double searchEnd = useKeywordBoundForShortPreview
+                    ? globalKeywordEnd
+                    : (globalKeywordEnd > (duration - 3.0) ? globalKeywordEnd : duration);
+            double endPadding = useKeywordBoundForShortPreview ? 0.0 : 0.2;
+            double silenceStartBeforeEnd = -1.0;
+            double trimEnd;
+            if (useKeywordBoundForShortPreview) {
+                silenceStartBeforeEnd = silenceDetector.getLastSilenceStartBefore(searchEnd, trimStart, 0.45, 0.75);
+                if (silenceStartBeforeEnd <= trimStart) {
+                    silenceStartBeforeEnd = silenceDetector.getBestOutroSilenceStart(duration, trimStart, 0.35, 2.2);
+                }
+                trimEnd = silenceStartBeforeEnd > trimStart
+                        ? silenceStartBeforeEnd
+                        : silenceDetector.getLastNonSilentPointBefore(searchEnd, trimStart, endPadding);
+            } else {
+                trimEnd = silenceDetector.getLastNonSilentPointBefore(searchEnd, trimStart, endPadding);
+            }
 
             if (duration > 0 && (trimEnd <= trimStart || trimEnd > duration)) {
                 trimEnd = duration;
@@ -240,6 +366,21 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             }
 
             publish(PipelineEvent.log(label + " 裁切：" + formatSeconds(trimStart) + " -> " + formatSeconds(trimEnd)));
+            publish(PipelineEvent.log(label + " keyword debug: rawStart=" + formatSeconds(rawStart)
+                    + ", rawEnd=" + formatSeconds(rawEnd)
+                    + ", globalStart=" + formatSeconds(globalKeywordStart)
+                    + ", globalEnd=" + formatSeconds(globalKeywordEnd)
+                    + ", p1=" + formatSeconds(p1)
+                    + ", p2=" + formatSeconds(p2)
+                    + ", p3=" + formatSeconds(p3)
+                    + ", cueBoundary=" + formatSeconds(previewCueBoundary)
+                    + ", cueTailPadding=" + formatSeconds(previewCueTailPadding)
+                    + ", trimStart=" + formatSeconds(trimStart)
+                    + ", trimStartMode=" + trimStartMode
+                    + ", endPadding=" + formatSeconds(endPadding)
+                    + ", silenceStartBeforeEnd=" + formatSeconds(silenceStartBeforeEnd)
+                    + ", searchEnd=" + formatSeconds(searchEnd)
+                    + ", isLong=" + isLong));
             return new TrimResult(trimStart, trimEnd, duration);
         } finally {
             if (tempWav != null) {
@@ -275,6 +416,41 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             }
         }
         throw new IllegalStateException("ffprobe 沒有回傳有效的 duration。");
+    }
+
+    private String normalizeComparableText(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String normalized = text.toLowerCase(Locale.ROOT);
+        normalized = normalized
+                .replace("準", "准")
+                .replace("備", "备")
+                .replace("開", "开")
+                .replace("結", "结")
+                .replace("見", "见")
+                .replace("臺", "台")
+                .replace("嗎", "吗")
+                .replace("號", "号");
+        normalized = normalized
+                .replace("零", "0")
+                .replace("〇", "0")
+                .replace("一", "1")
+                .replace("二", "2")
+                .replace("兩", "2")
+                .replace("三", "3")
+                .replace("四", "4")
+                .replace("五", "5")
+                .replace("六", "6")
+                .replace("七", "7")
+                .replace("八", "8")
+                .replace("九", "9");
+        normalized = normalized
+                .replace(" ", "")
+                .replace("\t", "")
+                .replace("\n", "")
+                .replace("\r", "");
+        return normalized;
     }
 
     private CommandResult runProcess(List<String> command) {
@@ -539,8 +715,57 @@ class TranscriptionAnalyzer {
         return Collections.unmodifiableList(segments);
     }
 
+    String describeSampleSegments(int limit) {
+        if (segments.isEmpty()) {
+            return "(empty)";
+        }
+        int max = Math.max(1, limit);
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < segments.size() && i < max; i++) {
+            TranscriptionSegment segment = segments.get(i);
+            if (builder.length() > 0) {
+                builder.append(" | ");
+            }
+            builder.append(String.format(Locale.US, "[%.3f-%.3f]%s", segment.start, segment.end, segment.text));
+        }
+        return builder.toString();
+    }
+
     double findStartKeyword() {
         return findStartKeyword(Arrays.asList("3", "2"));
+    }
+
+    double findPreviewStartKeyword(List<String> keywords) {
+        List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("3", "2", "32"));
+        double countdownMatch = -1.0;
+        double keywordMatch = -1.0;
+        for (TranscriptionSegment segment : segments) {
+            if (segment.start > 6.0) {
+                break;
+            }
+            double duration = segment.end - segment.start;
+            if (duration > 5.0) {
+                continue;
+            }
+            String normalizedSegmentText = normalizeComparableText(segment.text);
+            if (normalizedSegmentText.contains("32")
+                    || normalizedSegmentText.contains("321")
+                    || normalizedSegmentText.contains("323")) {
+                countdownMatch = segment.end;
+            }
+            for (String keyword : resolvedKeywords) {
+                if (normalizedSegmentText.contains(normalizeComparableText(keyword))) {
+                    keywordMatch = segment.end;
+                }
+            }
+        }
+        if (countdownMatch > 0.0) {
+            return countdownMatch;
+        }
+        if (keywordMatch > 0.0) {
+            return keywordMatch;
+        }
+        return findStartKeyword(keywords);
     }
 
     double findStartKeyword(List<String> keywords) {
@@ -551,8 +776,9 @@ class TranscriptionAnalyzer {
             if (duration > 5.0) {
                 continue;
             }
+            String normalizedSegmentText = normalizeComparableText(segment.text);
             for (String keyword : resolvedKeywords) {
-                if (segment.text.contains(keyword)) {
+                if (normalizedSegmentText.contains(normalizeComparableText(keyword))) {
                     lastEnd = segment.end;
                 }
             }
@@ -568,8 +794,9 @@ class TranscriptionAnalyzer {
         List<String> resolvedKeywords = resolveKeywords(keywords, Arrays.asList("掰掰", "Bye"));
         double lastTimestamp = 0.0;
         for (TranscriptionSegment segment : segments) {
+            String normalizedSegmentText = normalizeComparableText(segment.text);
             for (String keyword : resolvedKeywords) {
-                if (segment.text.contains(keyword)) {
+                if (normalizedSegmentText.contains(normalizeComparableText(keyword))) {
                     lastTimestamp = segment.start;
                 }
             }
@@ -582,6 +809,41 @@ class TranscriptionAnalyzer {
             return fallback;
         }
         return keywords;
+    }
+
+    private String normalizeComparableText(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String normalized = text.toLowerCase(Locale.ROOT);
+        normalized = normalized
+                .replace("準", "准")
+                .replace("備", "备")
+                .replace("開", "开")
+                .replace("結", "结")
+                .replace("見", "见")
+                .replace("臺", "台")
+                .replace("嗎", "吗")
+                .replace("號", "号");
+        normalized = normalized
+                .replace("零", "0")
+                .replace("〇", "0")
+                .replace("一", "1")
+                .replace("二", "2")
+                .replace("兩", "2")
+                .replace("三", "3")
+                .replace("四", "4")
+                .replace("五", "5")
+                .replace("六", "6")
+                .replace("七", "7")
+                .replace("八", "8")
+                .replace("九", "9");
+        normalized = normalized
+                .replace(" ", "")
+                .replace("\t", "")
+                .replace("\n", "")
+                .replace("\r", "");
+        return normalized;
     }
 
     private String resolveTranscriptionArray(String jsonContent) {
@@ -879,7 +1141,77 @@ class SilenceDetector {
                 lastPoint = interval.start;
             }
         }
-        return Math.max(minBound, lastPoint + 0.2);
+        return Math.max(minBound, lastPoint + padding);
+    }
+
+    double getLastSilenceStartBefore(double timestamp, double minBound, double minSilenceDuration) {
+        return getLastSilenceStartBefore(timestamp, minBound, minSilenceDuration, Double.POSITIVE_INFINITY);
+    }
+
+    double getLastSilenceStartBefore(double timestamp, double minBound, double minSilenceDuration, double maxGapToTimestamp) {
+        if (intervals.isEmpty()) {
+            return -1.0;
+        }
+
+        double candidate = -1.0;
+        for (SilenceInterval interval : intervals) {
+            if (interval.duration >= minSilenceDuration
+                    && interval.start < timestamp
+                    && interval.start > minBound
+                    && (timestamp - interval.end) <= maxGapToTimestamp) {
+                candidate = interval.start;
+            }
+        }
+        return candidate;
+    }
+
+    double getBestSpeechStartAfter(double timestamp, double maxWindow, double minSilenceDuration) {
+        if (intervals.isEmpty()) {
+            return -1.0;
+        }
+
+        double bestStart = -1.0;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        double windowEnd = timestamp + Math.max(0.2, maxWindow);
+        for (SilenceInterval interval : intervals) {
+            if (interval.duration < minSilenceDuration) {
+                continue;
+            }
+            if (interval.end <= (timestamp + 0.03) || interval.start >= windowEnd) {
+                continue;
+            }
+
+            double gap = Math.max(0.0, interval.start - timestamp);
+            double score = (interval.duration * 4.0) - gap;
+            double candidateStart = Math.max(timestamp + 0.02, interval.end - 0.03);
+            if (score > bestScore
+                    || (Math.abs(score - bestScore) < 0.05 && candidateStart > bestStart)) {
+                bestScore = score;
+                bestStart = candidateStart;
+            }
+        }
+        return bestStart;
+    }
+
+    double getBestOutroSilenceStart(double totalDuration, double minBound, double minSilenceDuration, double maxTailDuration) {
+        if (intervals.isEmpty()) {
+            return -1.0;
+        }
+
+        double bestStart = -1.0;
+        double bestDuration = -1.0;
+        for (SilenceInterval interval : intervals) {
+            double tailAfterSilence = totalDuration - interval.end;
+            if (interval.start <= minBound || interval.duration < minSilenceDuration || tailAfterSilence > maxTailDuration) {
+                continue;
+            }
+            if (interval.duration > bestDuration
+                    || (Math.abs(interval.duration - bestDuration) < 0.05 && interval.start > bestStart)) {
+                bestStart = interval.start;
+                bestDuration = interval.duration;
+            }
+        }
+        return bestStart;
     }
 
     List<SilenceInterval> getSilenceIntervals() {
