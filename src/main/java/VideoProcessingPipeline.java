@@ -278,8 +278,14 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                     trimStartMode = "keyword+silence";
                 } else {
                     if (previewCountdownEnd > 0.0) {
-                        previewCueTailPadding = 0.45;
-                        trimStart = Math.min(duration, previewCountdownEnd + previewCueTailPadding);
+                        previewCueTailPadding = 0.60;
+                        previewCueBoundary = silenceDetector.getBestSpeechStartAfter(
+                                previewCountdownEnd + 0.10,
+                                1.4,
+                                0.08);
+                        trimStart = Math.min(
+                                duration,
+                                Math.max(previewCountdownEnd + previewCueTailPadding, previewCueBoundary));
                         trimStartMode = "countdown-clear";
                     } else {
                         previewCueTailPadding = 0.30;
