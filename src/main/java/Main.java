@@ -322,12 +322,29 @@ class VideoWorkflowFrame extends JFrame {
         JPanel leftPanel = new JPanel();
         leftPanel.setOpaque(false);
         leftPanel.setLayout(new BoxLayout(leftPanel, BoxLayout.Y_AXIS));
+        leftPanel.setName("leftPanel");
         leftPanel.add(createCard("1. 輸入設定", inputMaterialPanel));
         leftPanel.add(createCard("2. 執行控制", createAutomationPanel()));
+
+        
+        leftPanel.add(createCard("", createInputAndActionPanel()));
+        leftPanel.removeAll();
+        leftPanel.add(createCard("", createInputAndActionPanel()));
+        leftPanel.add(createCard("1. 輸入設定", createInputAndActionPanel()));
 
         JPanel rightPanel = new JPanel(new BorderLayout());
         rightPanel.setOpaque(false);
         rightPanel.add(createCard("3. 日誌", createLogPanel()), BorderLayout.CENTER);
+
+        leftPanel.removeAll();
+        leftPanel.add(createCard("", createInputAndActionPanel()));
+
+        rightPanel.removeAll();
+        rightPanel.add(createCard("", createLogPanel()), BorderLayout.CENTER);
+        rightPanel.add(createCard("2. 執行日誌", createLogPanel()), BorderLayout.CENTER);
+
+        rightPanel.removeAll();
+        rightPanel.add(createCard("", createLogPanel()), BorderLayout.CENTER);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightPanel);
         splitPane.setOpaque(false);
@@ -339,8 +356,16 @@ class VideoWorkflowFrame extends JFrame {
         return splitPane;
     }
 
+    private JPanel createInputAndActionPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 16));
+        panel.setOpaque(false);
+        panel.add(inputMaterialPanel, BorderLayout.CENTER);
+        panel.add(createAutomationPanel(), BorderLayout.SOUTH);
+        return panel;
+    }
+
     private JPanel createAutomationPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setOpaque(false);
 
         JLabel hint = new JLabel("缺少 FFmpeg 或 Whisper 時，流程會在開始處理時自動下載。");
@@ -356,8 +381,7 @@ class VideoWorkflowFrame extends JFrame {
 
         inputMaterialPanel.setReadinessChangeListener(this::syncStartButtonState);
 
-        panel.add(hint, BorderLayout.NORTH);
-        panel.add(startButton, BorderLayout.WEST);
+        panel.add(startButton, BorderLayout.CENTER);
         return panel;
     }
 
@@ -406,11 +430,12 @@ class VideoWorkflowFrame extends JFrame {
         card.setAlignmentX(LEFT_ALIGNMENT);
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
 
-        JLabel label = new JLabel(title);
-        label.setFont(AppFonts.display(Font.BOLD, 20));
-        label.setForeground(new Color(43, 58, 54));
-
-        card.add(label, BorderLayout.NORTH);
+        if (title != null && !title.trim().isEmpty()) {
+            JLabel label = new JLabel(title);
+            label.setFont(AppFonts.display(Font.BOLD, 20));
+            label.setForeground(new Color(43, 58, 54));
+            card.add(label, BorderLayout.NORTH);
+        }
         card.add(content, BorderLayout.CENTER);
         return card;
     }
@@ -587,62 +612,6 @@ class VideoWorkflowFrame extends JFrame {
         } else {
             updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
         }
-    }
-
-    private void warmUpMissingDependencies() {
-        if (dependencyStatus.ffmpegReady && dependencyStatus.whisperReady()) {
-            return;
-        }
-
-        appendLog("[Startup] 偵測到缺少依賴，開始背景補齊 FFmpeg / Whisper...");
-        new SwingWorker<DependencyManager.DependencyStatus, String>() {
-            @Override
-            protected DependencyManager.DependencyStatus doInBackground() {
-                DependencyManager dependencyManager = new DependencyManager();
-                dependencyManager.setProgressListener(new DependencyManager.ProgressListener() {
-                    @Override
-                    public void onMessage(String message) {
-                        publish(message);
-                    }
-
-                    @Override
-                    public void onProgress(String label, int percent) {
-                        SwingUtilities.invokeLater(() ->
-                                updateProcessingState("狀態：" + label + " " + percent + "%", Math.max(1, Math.min(45, percent / 2))));
-                    }
-                });
-                return dependencyManager.ensureDependencies(true, "base", true);
-            }
-
-            @Override
-            protected void process(java.util.List<String> chunks) {
-                for (String chunk : chunks) {
-                    appendLog(chunk);
-                }
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    DependencyManager.DependencyStatus status = get();
-                    if (status.ffmpegReady && status.whisperReady()) {
-                        updateProcessingState("狀態：依賴掃描完成，可開始處理", 0);
-                        appendLog("[Startup] FFmpeg / Whisper 背景補齊完成。重新開始處理時即可直接使用。");
-                    } else {
-                        updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
-                        if (!status.ffmpegReady) {
-                            appendLog("[Startup] FFmpeg 背景補齊未完成，開始處理時會再嘗試一次。");
-                        }
-                        if (!status.whisperBinaryReady || !status.whisperModelReady) {
-                            appendLog("[Startup] Whisper 背景補齊未完成，開始處理時會再嘗試一次。");
-                        }
-                    }
-                } catch (Exception exception) {
-                    updateProcessingState("狀態：依賴掃描完成，開始時將自動安裝缺少項目", 0);
-                    appendLog("[Startup] 依賴背景補齊失敗：" + normalizeExceptionMessage(exception));
-                }
-            }
-        }.execute();
     }
 
     private void appendMissingFfmpegDetails() {

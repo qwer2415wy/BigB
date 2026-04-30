@@ -5,12 +5,16 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.FontMetrics;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.RenderingHints;
+import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.io.File;
 import java.io.IOException;
@@ -21,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListModel;
@@ -66,7 +71,7 @@ class ActorEditorPanel extends JPanel {
             "\u5168\u7a0b\u7f6e\u9802",
             "\u9810\u544a\u5340\u6bb5",
             "\u6b63\u7247\u5340\u6bb5",
-            "\u81ea\u8a02\u6642\u9593"
+            "\u96a8\u6a5f\u63d2\u5165"
     };
 
     private final DefaultListModel<ActorConfigData> actorListModel = new DefaultListModel<>();
@@ -85,24 +90,17 @@ class ActorEditorPanel extends JPanel {
     private final JTextField assetPathField = new JTextField();
     private final JTextArea assetTextArea = new JTextArea(4, 24);
     private final JTextField assetFontSizeField = new JTextField();
-    private final JTextField assetXField = new JTextField();
-    private final JTextField assetYField = new JTextField();
+    private final JLabel assetTextLabel = new JLabel("\u6587\u5b57\u5167\u5bb9");
+    private final JLabel assetFontSizeLabel = new JLabel("\u5b57\u9ad4\u5927\u5c0f");
+    private JScrollPane assetTextScrollPane;
     private final JTextField assetFadeInField = new JTextField();
     private final JTextField assetFadeOutField = new JTextField();
-    private final JTextField assetWidthField = new JTextField();
-    private final JTextField assetHeightField = new JTextField();
-    private final JTextField assetLayerField = new JTextField();
-    private final JTextField assetOverlapNextField = new JTextField();
-    private final JTextField assetStartTimeField = new JTextField();
-    private final JTextField assetEndTimeField = new JTextField();
     private final JCheckBox assetEnabledCheckBox = new JCheckBox("\u555f\u7528\u6b64\u7d20\u6750");
     private final JCheckBox assetRandomInsertCheckBox = new JCheckBox("\u5141\u8a31\u96a8\u6a5f\u63d2\u5165");
 
     private final JLabel fileLabel = new JLabel("\u76ee\u524d\u6a94\u6848\uff1a\u672a\u547d\u540d\u8a2d\u5b9a\u6a94");
     private final JLabel saveStateLabel = new JLabel("\u5132\u5b58\u72c0\u614b\uff1a\u5df2\u5132\u5b58");
     private final JLabel assetSummaryLabel = new JLabel("\u7d20\u6750\u6578\u91cf\uff1a0");
-    private final JLabel assetHintLabel =
-            new JLabel("\u53ea\u6709\u5728\u300c\u81ea\u8a02\u6642\u9593\u300d\u6642\u6703\u4f7f\u7528\u958b\u59cb/\u7d50\u675f\u6642\u9593");
     private final JLabel statusLabel = new JLabel("\u76ee\u524d\u6b63\u5728\u7de8\u8f2f\u65b0\u8a2d\u5b9a");
     private final AssetPreviewPanel assetPreviewPanel = new AssetPreviewPanel();
 
@@ -113,11 +111,14 @@ class ActorEditorPanel extends JPanel {
     private int editingIndex = -1;
     private int editingAssetIndex = -1;
     private JScrollPane bodyScrollPane;
+    private JScrollPane actorListScrollPane;
+    private JScrollPane assetListScrollPane;
 
     ActorEditorPanel() {
         super(new BorderLayout(14, 14));
         setOpaque(false);
         setPreferredSize(new Dimension(860, 540));
+        assetPreviewPanel.setMoveListener(this::moveSelectedAssetTo);
         buildLayout();
         createNewConfig();
         dirty = false;
@@ -215,10 +216,17 @@ class ActorEditorPanel extends JPanel {
         assetList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         assetList.setFont(AppFonts.ui(java.awt.Font.PLAIN, 13));
         assetList.setBackground(CARD_BG);
+        assetList.setCellRenderer(new AssetListCellRenderer());
         assetList.addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting()) {
                 applyAssetEditorToSelected();
                 showSelectedAsset();
+            }
+        });
+        assetList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent event) {
+                toggleAssetEnabledFromList(event);
             }
         });
 
@@ -246,24 +254,14 @@ class ActorEditorPanel extends JPanel {
         assetPathField.getDocument().addDocumentListener(dirtyListener);
         assetTextArea.getDocument().addDocumentListener(dirtyListener);
         assetFontSizeField.getDocument().addDocumentListener(dirtyListener);
-        assetXField.getDocument().addDocumentListener(dirtyListener);
-        assetYField.getDocument().addDocumentListener(dirtyListener);
         assetFadeInField.getDocument().addDocumentListener(dirtyListener);
         assetFadeOutField.getDocument().addDocumentListener(dirtyListener);
-        assetWidthField.getDocument().addDocumentListener(dirtyListener);
-        assetHeightField.getDocument().addDocumentListener(dirtyListener);
-        assetLayerField.getDocument().addDocumentListener(dirtyListener);
-        assetOverlapNextField.getDocument().addDocumentListener(dirtyListener);
-        assetStartTimeField.getDocument().addDocumentListener(dirtyListener);
-        assetEndTimeField.getDocument().addDocumentListener(dirtyListener);
 
-        assetTypeComboBox.addActionListener(event -> onEditorChanged());
-        assetEnabledCheckBox.addActionListener(event -> onEditorChanged());
-        assetRandomInsertCheckBox.addActionListener(event -> onEditorChanged());
-        assetPlacementComboBox.addActionListener(event -> {
-            updateCustomTimeFieldState();
+        assetTypeComboBox.addActionListener(event -> {
+            updateAssetTypeFieldState();
             onEditorChanged();
         });
+        assetPlacementComboBox.addActionListener(event -> onEditorChanged());
 
         installWheelForwarding(this);
     }
@@ -315,22 +313,47 @@ class ActorEditorPanel extends JPanel {
     }
 
     private JPanel createBody() {
-        JPanel body = new JPanel(new BorderLayout(14, 0));
+        JPanel body = new JPanel(new GridBagLayout());
         body.setOpaque(true);
         body.setBackground(PANEL_BG);
 
-        JScrollPane actorListScroll = new JScrollPane(actorList);
-        actorListScroll.setPreferredSize(new Dimension(220, 260));
-        actorListScroll.setBorder(createSectionBorder("\u6f14\u54e1\u5217\u8868"));
-        styleScrollPane(actorListScroll, true);
-        body.add(actorListScroll, BorderLayout.WEST);
+        actorListScrollPane = new JScrollPane(actorList);
+        actorListScrollPane.setPreferredSize(new Dimension(250, 320));
+        actorListScrollPane.setBorder(createSectionBorder("\u6f14\u54e1\u5217\u8868"));
+        styleScrollPane(actorListScrollPane, true);
 
-        JPanel rightColumn = new JPanel(new BorderLayout(0, 14));
-        rightColumn.setOpaque(true);
-        rightColumn.setBackground(PANEL_BG);
-        rightColumn.add(createActorSettingsPanel(), BorderLayout.NORTH);
-        rightColumn.add(createAssetSettingsPanel(), BorderLayout.CENTER);
-        body.add(rightColumn, BorderLayout.CENTER);
+        assetListScrollPane = new JScrollPane(assetList);
+        assetListScrollPane.setPreferredSize(new Dimension(250, 260));
+        assetListScrollPane.setBorder(createSectionBorder("\u7d20\u6750\u6e05\u55ae"));
+        styleScrollPane(assetListScrollPane, true);
+
+        JPanel actorSettingsPanel = createActorSettingsPanel();
+        JPanel assetSettingsPanel = createAssetSettingsPanel();
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(0, 0, 12, 12);
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        gbc.weightx = 0.30;
+        gbc.weighty = 0.46;
+        gbc.fill = GridBagConstraints.BOTH;
+        body.add(actorListScrollPane, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 0.70;
+        body.add(actorSettingsPanel, gbc);
+
+        gbc.insets = new Insets(0, 0, 0, 12);
+        gbc.gridx = 0;
+        gbc.gridy = 1;
+        gbc.weightx = 0.30;
+        gbc.weighty = 0.54;
+        body.add(assetListScrollPane, gbc);
+
+        gbc.insets = new Insets(0, 0, 0, 0);
+        gbc.gridx = 1;
+        gbc.weightx = 0.70;
+        body.add(assetSettingsPanel, gbc);
         return body;
     }
 
@@ -382,11 +405,6 @@ class ActorEditorPanel extends JPanel {
         topBar.add(createActionButton("\u522a\u9664\u7d20\u6750", this::deleteSelectedAsset));
         panel.add(topBar, BorderLayout.NORTH);
 
-        JScrollPane assetListScroll = new JScrollPane(assetList);
-        assetListScroll.setPreferredSize(new Dimension(250, 220));
-        assetListScroll.setBorder(createSectionBorder("\u7d20\u6750\u6e05\u55ae"));
-        styleScrollPane(assetListScroll, true);
-
         JScrollPane assetEditorScroll = new JScrollPane(createAssetEditorPanel());
         assetEditorScroll.setBorder(createSectionBorder("\u7d20\u6750\u8a73\u7d30\u8a2d\u5b9a"));
         assetEditorScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
@@ -396,12 +414,23 @@ class ActorEditorPanel extends JPanel {
         JPanel center = new JPanel(new BorderLayout(0, 12));
         center.setOpaque(true);
         center.setBackground(CARD_BG);
-        center.add(new ResponsiveAssetPanel(COMPACT_ASSET_LAYOUT_WIDTH, assetListScroll, assetEditorScroll),
-                BorderLayout.CENTER);
+        center.add(assetEditorScroll, BorderLayout.CENTER);
 
+        JPanel previewSection = new JPanel(new BorderLayout(0, 8));
+        previewSection.setOpaque(true);
+        previewSection.setBackground(CARD_BG);
         assetPreviewPanel.setBorder(createSectionBorder("\u7d20\u6750\u9810\u89bd"));
-        assetPreviewPanel.setPreferredSize(new Dimension(100, 220));
-        center.add(assetPreviewPanel, BorderLayout.SOUTH);
+        assetPreviewPanel.setPreferredSize(new Dimension(100, 250));
+        previewSection.add(assetPreviewPanel, BorderLayout.CENTER);
+
+        JPanel previewActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        previewActions.setOpaque(true);
+        previewActions.setBackground(CARD_BG);
+        previewActions.add(createSecondaryButton("\u6c34\u5e73\u7f6e\u4e2d", this::centerSelectedAssetHorizontally));
+        previewActions.add(createSecondaryButton("\u5782\u76f4\u7f6e\u4e2d", this::centerSelectedAssetVertically));
+        previewSection.add(previewActions, BorderLayout.SOUTH);
+
+        center.add(previewSection, BorderLayout.SOUTH);
 
         panel.add(center, BorderLayout.CENTER);
         return panel;
@@ -439,48 +468,26 @@ class ActorEditorPanel extends JPanel {
         gbc.weightx = 1;
         panel.add(pathRow, gbc);
 
-        addLabel(panel, "\u6587\u5b57\u5167\u5bb9", gbc, 3);
-        addArea(
-                panel,
+        addConfiguredLabel(panel, assetTextLabel, gbc, 3);
+        assetTextScrollPane = createAreaScrollPane(
                 assetTextArea,
-                gbc,
-                3,
                 "\u6587\u5b57\u7d20\u6750\u53ef\u76f4\u63a5\u8f38\u5165\u5167\u5bb9\uff0c\u5a92\u9ad4\u7d20\u6750\u53ef\u4ee5\u4fdd\u6301\u7a7a\u767d");
+        gbc.gridx = 1;
+        gbc.gridy = 3;
+        gbc.weightx = 1;
+        gbc.weighty = 0.4;
+        gbc.fill = GridBagConstraints.BOTH;
+        panel.add(assetTextScrollPane, gbc);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
 
-        addLabel(panel, "\u5b57\u9ad4\u5927\u5c0f", gbc, 4);
+        addConfiguredLabel(panel, assetFontSizeLabel, gbc, 4);
         addField(panel, assetFontSizeField, gbc, 4);
 
-        addLabel(panel, "\u5ea7\u6a19 X / Y", gbc, 5);
-        JPanel positionRow = new JPanel(new GridBagLayout());
-        positionRow.setOpaque(true);
-        positionRow.setBackground(CARD_BG);
         GridBagConstraints pairGbc = new GridBagConstraints();
-        pairGbc.insets = new Insets(0, 0, 0, 8);
-        pairGbc.fill = GridBagConstraints.HORIZONTAL;
-        pairGbc.weightx = 0;
-        positionRow.add(createMiniLabel("X"), pairGbc);
-        pairGbc.gridx = 1;
-        pairGbc.weightx = 0.5;
-        assetXField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        positionRow.add(assetXField, pairGbc);
-        pairGbc.gridx = 2;
-        pairGbc.weightx = 0;
-        positionRow.add(createMiniLabel("Y"), pairGbc);
-        pairGbc.gridx = 3;
-        pairGbc.weightx = 0.5;
-        pairGbc.insets = new Insets(0, 0, 0, 0);
-        assetYField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        positionRow.add(assetYField, pairGbc);
-        gbc.gridx = 1;
-        gbc.gridy = 5;
-        gbc.weightx = 1;
-        panel.add(positionRow, gbc);
-
-        addLabel(panel, "\u8f49\u5834\u6f38\u5165 / \u6f38\u51fa", gbc, 6);
+        addLabel(panel, "\u8f49\u5834\u6f38\u5165 / \u6f38\u51fa", gbc, 5);
         JPanel fadeRow = new JPanel(new GridBagLayout());
         fadeRow.setOpaque(true);
         fadeRow.setBackground(CARD_BG);
-        pairGbc = new GridBagConstraints();
         pairGbc.insets = new Insets(0, 0, 0, 8);
         pairGbc.fill = GridBagConstraints.HORIZONTAL;
         pairGbc.weightx = 0;
@@ -498,113 +505,38 @@ class ActorEditorPanel extends JPanel {
         assetFadeOutField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
         fadeRow.add(assetFadeOutField, pairGbc);
         gbc.gridx = 1;
-        gbc.gridy = 6;
+        gbc.gridy = 5;
         gbc.weightx = 1;
         panel.add(fadeRow, gbc);
 
-        addLabel(panel, "\u7d20\u6750\u72c0\u614b", gbc, 7);
-        assetEnabledCheckBox.setOpaque(true);
-        assetEnabledCheckBox.setBackground(CARD_BG);
-        assetEnabledCheckBox.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        assetEnabledCheckBox.setForeground(TEXT);
-        gbc.gridx = 1;
-        gbc.gridy = 7;
-        gbc.weightx = 1;
-        panel.add(assetEnabledCheckBox, gbc);
-
-        addLabel(panel, "\u5c3a\u5bf8 W / H", gbc, 8);
-        JPanel sizeRow = new JPanel(new GridBagLayout());
-        sizeRow.setOpaque(true);
-        sizeRow.setBackground(CARD_BG);
-        pairGbc = new GridBagConstraints();
-        pairGbc.insets = new Insets(0, 0, 0, 8);
-        pairGbc.fill = GridBagConstraints.HORIZONTAL;
-        pairGbc.weightx = 0;
-        sizeRow.add(createMiniLabel("W"), pairGbc);
-        pairGbc.gridx = 1;
-        pairGbc.weightx = 0.5;
-        assetWidthField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        sizeRow.add(assetWidthField, pairGbc);
-        pairGbc.gridx = 2;
-        pairGbc.weightx = 0;
-        sizeRow.add(createMiniLabel("H"), pairGbc);
-        pairGbc.gridx = 3;
-        pairGbc.weightx = 0.5;
-        pairGbc.insets = new Insets(0, 0, 0, 0);
-        assetHeightField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        sizeRow.add(assetHeightField, pairGbc);
-        gbc.gridx = 1;
-        gbc.gridy = 8;
-        gbc.weightx = 1;
-        panel.add(sizeRow, gbc);
-
-        addLabel(panel, "\u5716\u5c64 / Overlap", gbc, 9);
-        JPanel orderRow = new JPanel(new GridBagLayout());
-        orderRow.setOpaque(true);
-        orderRow.setBackground(CARD_BG);
-        pairGbc = new GridBagConstraints();
-        pairGbc.insets = new Insets(0, 0, 0, 8);
-        pairGbc.fill = GridBagConstraints.HORIZONTAL;
-        pairGbc.weightx = 0;
-        orderRow.add(createMiniLabel("\u5716\u5c64"), pairGbc);
-        pairGbc.gridx = 1;
-        pairGbc.weightx = 0.5;
-        assetLayerField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        orderRow.add(assetLayerField, pairGbc);
-        pairGbc.gridx = 2;
-        pairGbc.weightx = 0;
-        orderRow.add(createMiniLabel("Overlap"), pairGbc);
-        pairGbc.gridx = 3;
-        pairGbc.weightx = 0.5;
-        pairGbc.insets = new Insets(0, 0, 0, 0);
-        assetOverlapNextField.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        orderRow.add(assetOverlapNextField, pairGbc);
-        gbc.gridx = 1;
-        gbc.gridy = 9;
-        gbc.weightx = 1;
-        panel.add(orderRow, gbc);
-
-        addLabel(panel, "\u63d2\u5165\u65b9\u5f0f", gbc, 10);
-        assetRandomInsertCheckBox.setOpaque(true);
-        assetRandomInsertCheckBox.setBackground(CARD_BG);
-        assetRandomInsertCheckBox.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        assetRandomInsertCheckBox.setForeground(TEXT);
-        gbc.gridx = 1;
-        gbc.gridy = 10;
-        gbc.weightx = 1;
-        panel.add(assetRandomInsertCheckBox, gbc);
-
-        addLabel(panel, "\u51fa\u73fe\u4f4d\u7f6e", gbc, 11);
+        addLabel(panel, "\u51fa\u73fe\u4f4d\u7f6e", gbc, 6);
         assetPlacementComboBox.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
         gbc.gridx = 1;
-        gbc.gridy = 11;
+        gbc.gridy = 6;
         gbc.weightx = 1;
         panel.add(assetPlacementComboBox, gbc);
 
-        addLabel(panel, "\u958b\u59cb\u6642\u9593\uff08\u79d2\uff09", gbc, 12);
-        addField(panel, assetStartTimeField, gbc, 12);
-
-        addLabel(panel, "\u7d50\u675f\u6642\u9593\uff08\u79d2\uff09", gbc, 13);
-        addField(panel, assetEndTimeField, gbc, 13);
-
-        assetHintLabel.setFont(AppFonts.ui(java.awt.Font.PLAIN, 12));
-        assetHintLabel.setForeground(new Color(102, 87, 66));
-        gbc.gridx = 1;
-        gbc.gridy = 14;
-        gbc.weightx = 1;
-        panel.add(assetHintLabel, gbc);
-
         gbc.gridx = 0;
-        gbc.gridy = 15;
+        gbc.gridy = 7;
         gbc.weighty = 1;
         panel.add(new JLabel(), gbc);
 
-        updateCustomTimeFieldState();
+        updateAssetTypeFieldState();
         return panel;
     }
 
     private void addLabel(JPanel panel, String text, GridBagConstraints gbc, int row) {
         JLabel label = new JLabel(text);
+        label.setFont(AppFonts.ui(java.awt.Font.BOLD, 13));
+        label.setForeground(TEXT);
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.weightx = 0;
+        gbc.weighty = 0;
+        panel.add(label, gbc);
+    }
+
+    private void addConfiguredLabel(JPanel panel, JLabel label, GridBagConstraints gbc, int row) {
         label.setFont(AppFonts.ui(java.awt.Font.BOLD, 13));
         label.setForeground(TEXT);
         gbc.gridx = 0;
@@ -630,13 +562,7 @@ class ActorEditorPanel extends JPanel {
     }
 
     private void addArea(JPanel panel, JTextArea area, GridBagConstraints gbc, int row, String tooltip) {
-        area.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setToolTipText(tooltip);
-        JScrollPane scrollPane = new JScrollPane(area);
-        scrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
-        styleScrollPane(scrollPane, true);
+        JScrollPane scrollPane = createAreaScrollPane(area, tooltip);
         gbc.gridx = 1;
         gbc.gridy = row;
         gbc.weightx = 1;
@@ -644,6 +570,17 @@ class ActorEditorPanel extends JPanel {
         gbc.fill = GridBagConstraints.BOTH;
         panel.add(scrollPane, gbc);
         gbc.fill = GridBagConstraints.HORIZONTAL;
+    }
+
+    private JScrollPane createAreaScrollPane(JTextArea area, String tooltip) {
+        area.setFont(AppFonts.ui(java.awt.Font.PLAIN, 14));
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setToolTipText(tooltip);
+        JScrollPane scrollPane = new JScrollPane(area);
+        scrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+        styleScrollPane(scrollPane, true);
+        return scrollPane;
     }
 
     private JButton createActionButton(String text, Runnable action) {
@@ -688,7 +625,40 @@ class ActorEditorPanel extends JPanel {
             File selectedFile = chooser.getSelectedFile();
             FileDialogMemory.remember(selectedFile);
             assetPathField.setText(selectedFile.getAbsolutePath());
+            detectSelectedAssetDimensions(selectedFile);
             onEditorChanged();
+        }
+    }
+
+    private void detectSelectedAssetDimensions(File selectedFile) {
+        ActorConfigData actor = actorList.getSelectedValue();
+        if (actor == null || editingAssetIndex < 0 || editingAssetIndex >= actor.assets.size() || selectedFile == null) {
+            return;
+        }
+
+        AssetConfigData asset = actor.assets.get(editingAssetIndex);
+        if (assetTypeComboBox.getSelectedIndex() == 1) {
+            asset.width = 1920;
+            asset.height = 100;
+            return;
+        }
+
+        try {
+            java.awt.image.BufferedImage image = ImageIO.read(selectedFile);
+            if (image != null) {
+                asset.width = image.getWidth();
+                asset.height = image.getHeight();
+                return;
+            }
+        } catch (IOException ignored) {
+            // fall through to default preview sizing
+        }
+
+        if (asset.width <= 0) {
+            asset.width = 1920;
+        }
+        if (asset.height <= 0) {
+            asset.height = 1080;
         }
     }
 
@@ -868,20 +838,10 @@ class ActorEditorPanel extends JPanel {
         assetPathField.setText(asset.path);
         assetTextArea.setText(asset.text);
         assetFontSizeField.setText(Integer.toString(asset.fontSize));
-        assetXField.setText(Integer.toString(asset.x));
-        assetYField.setText(Integer.toString(asset.y));
         assetFadeInField.setText(formatTime(asset.fadeIn));
         assetFadeOutField.setText(formatTime(asset.fadeOut));
-        assetEnabledCheckBox.setSelected(asset.enabled);
-        assetWidthField.setText(Integer.toString(asset.width));
-        assetHeightField.setText(Integer.toString(asset.height));
-        assetLayerField.setText(Integer.toString(asset.layer));
-        assetOverlapNextField.setText(formatTime(asset.overlapNext));
-        assetRandomInsertCheckBox.setSelected(asset.randomInsert);
-        assetPlacementComboBox.setSelectedIndex(clampPlacement(asset.placement));
-        assetStartTimeField.setText(formatTime(asset.startTime));
-        assetEndTimeField.setText(formatTime(asset.endTime));
-        updateCustomTimeFieldState();
+        assetPlacementComboBox.setSelectedIndex(asset.randomInsert ? 6 : clampPlacement(asset.placement));
+        updateAssetTypeFieldState();
         refreshPreview();
         loadingAsset = false;
     }
@@ -919,20 +879,10 @@ class ActorEditorPanel extends JPanel {
         assetPathField.setText("");
         assetTextArea.setText("");
         assetFontSizeField.setText("60");
-        assetXField.setText("0");
-        assetYField.setText("0");
         assetFadeInField.setText("0.0");
         assetFadeOutField.setText("0.0");
-        assetEnabledCheckBox.setSelected(true);
-        assetWidthField.setText("0");
-        assetHeightField.setText("0");
-        assetLayerField.setText("0");
-        assetOverlapNextField.setText("0.0");
-        assetRandomInsertCheckBox.setSelected(false);
         assetPlacementComboBox.setSelectedIndex(1);
-        assetStartTimeField.setText("-1.0");
-        assetEndTimeField.setText("-1.0");
-        updateCustomTimeFieldState();
+        updateAssetTypeFieldState();
         refreshPreview();
         loadingAsset = false;
     }
@@ -965,24 +915,13 @@ class ActorEditorPanel extends JPanel {
         asset.path = assetPathField.getText().trim();
         asset.text = assetTextArea.getText();
         asset.fontSize = parseInt(assetFontSizeField.getText(), 60);
-        asset.x = parseInt(assetXField.getText(), 0);
-        asset.y = parseInt(assetYField.getText(), 0);
         asset.fadeIn = parseFloat(assetFadeInField.getText(), 0.0f);
         asset.fadeOut = parseFloat(assetFadeOutField.getText(), 0.0f);
-        asset.enabled = assetEnabledCheckBox.isSelected();
-        asset.width = parseInt(assetWidthField.getText(), 0);
-        asset.height = parseInt(assetHeightField.getText(), 0);
-        asset.layer = parseInt(assetLayerField.getText(), 0);
-        asset.overlapNext = parseFloat(assetOverlapNextField.getText(), 0.0f);
-        asset.randomInsert = assetRandomInsertCheckBox.isSelected();
-        asset.placement = assetPlacementComboBox.getSelectedIndex();
-        if (asset.placement == 6) {
-            asset.startTime = parseFloat(assetStartTimeField.getText(), -1.0f);
-            asset.endTime = parseFloat(assetEndTimeField.getText(), -1.0f);
-        } else {
-            asset.startTime = -1.0f;
-            asset.endTime = -1.0f;
-        }
+        int placementSelection = assetPlacementComboBox.getSelectedIndex();
+        asset.randomInsert = placementSelection == 6;
+        asset.placement = asset.randomInsert ? 1 : placementSelection;
+        asset.startTime = -1.0f;
+        asset.endTime = -1.0f;
         assetList.repaint();
         updateAssetSummary(actor);
         refreshPreview();
@@ -1006,13 +945,101 @@ class ActorEditorPanel extends JPanel {
         assetPreviewPanel.setPreviewAssets(assets, assetList.getSelectedIndex());
     }
 
-    private void updateCustomTimeFieldState() {
-        boolean custom = assetPlacementComboBox.getSelectedIndex() == 6;
-        assetStartTimeField.setEnabled(custom);
-        assetEndTimeField.setEnabled(custom);
-        assetHintLabel.setText(custom
-                ? "\u8acb\u8f38\u5165\u79d2\u6578\uff0c\u4f8b\u5982 12.5 \u5230 18.0"
-                : "\u975e\u81ea\u8a02\u6642\u9593\u6642\uff0c\u6703\u81ea\u52d5\u4f7f\u7528\u9810\u8a2d\u5340\u6bb5");
+    private void moveSelectedAssetTo(int assetIndex, int x, int y) {
+        ActorConfigData actor = actorList.getSelectedValue();
+        if (actor == null || assetIndex < 0 || assetIndex >= actor.assets.size()) {
+            return;
+        }
+        AssetConfigData asset = actor.assets.get(assetIndex);
+        asset.x = x;
+        asset.y = y;
+        assetList.repaint();
+        refreshPreview();
+        markDirty();
+    }
+
+    private void centerSelectedAssetHorizontally() {
+        centerSelectedAsset(true, false);
+    }
+
+    private void centerSelectedAssetVertically() {
+        centerSelectedAsset(false, true);
+    }
+
+    private void centerSelectedAsset(boolean horizontal, boolean vertical) {
+        ActorConfigData actor = actorList.getSelectedValue();
+        int index = assetList.getSelectedIndex();
+        if (actor == null || index < 0 || index >= actor.assets.size()) {
+            return;
+        }
+
+        AssetConfigData asset = actor.assets.get(index);
+        if (horizontal) {
+            asset.x = 960;
+        }
+        if (vertical) {
+            asset.y = 540;
+        }
+        assetList.repaint();
+        refreshPreview();
+        markDirty();
+    }
+
+    private void toggleAssetEnabledFromList(MouseEvent event) {
+        int index = assetList.locationToIndex(event.getPoint());
+        if (index < 0) {
+            return;
+        }
+        Rectangle cellBounds = assetList.getCellBounds(index, index);
+        if (cellBounds == null || event.getX() > cellBounds.x + 28) {
+            return;
+        }
+
+        ActorConfigData actor = actorList.getSelectedValue();
+        if (actor == null || index >= actor.assets.size()) {
+            return;
+        }
+
+        AssetConfigData asset = actor.assets.get(index);
+        asset.enabled = !asset.enabled;
+        assetList.repaint(cellBounds);
+        refreshPreview();
+        markDirty();
+        event.consume();
+    }
+
+    private void updateAssetTypeFieldState() {
+        boolean textAsset = assetTypeComboBox.getSelectedIndex() == 1;
+        assetTextLabel.setVisible(textAsset);
+        if (assetTextScrollPane != null) {
+            assetTextScrollPane.setVisible(textAsset);
+        }
+        assetFontSizeLabel.setVisible(textAsset);
+        assetFontSizeField.setVisible(textAsset);
+        revalidate();
+        repaint();
+    }
+
+    private final class AssetListCellRenderer extends JCheckBox implements javax.swing.ListCellRenderer<AssetConfigData> {
+        AssetListCellRenderer() {
+            setOpaque(true);
+            setFont(AppFonts.ui(java.awt.Font.PLAIN, 13));
+        }
+
+        @Override
+        public Component getListCellRendererComponent(
+                JList<? extends AssetConfigData> list,
+                AssetConfigData value,
+                int index,
+                boolean isSelected,
+                boolean cellHasFocus) {
+            setText(value == null ? "" : value.displayName());
+            setSelected(value != null && value.enabled);
+            setBackground(isSelected ? list.getSelectionBackground() : CARD_BG);
+            setForeground(isSelected ? list.getSelectionForeground() : TEXT);
+            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+            return this;
+        }
     }
 
     private void markDirty() {
@@ -1253,17 +1280,47 @@ class AssetPreviewPanel extends JPanel {
     private static final Color FRAME = new Color(189, 171, 132);
     private static final Color GUIDE = new Color(213, 201, 173);
     private static final Color TEXT = new Color(78, 70, 56);
+    private static final int SOURCE_WIDTH = 1920;
+    private static final int SOURCE_HEIGHT = 1080;
 
     private List<AssetConfigData> assets = new ArrayList<>();
     private int selectedIndex = -1;
+    private AssetMoveListener moveListener;
+    private Rectangle selectedBounds;
+    private Rectangle stageBounds;
+    private boolean dragging;
+    private int dragOffsetX;
+    private int dragOffsetY;
 
     AssetPreviewPanel() {
         setOpaque(true);
         setBackground(SURFACE);
+        MouseAdapter dragHandler = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent event) {
+                beginDrag(event);
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent event) {
+                dragSelectedAsset(event);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent event) {
+                dragging = false;
+            }
+        };
+        addMouseListener(dragHandler);
+        addMouseMotionListener(dragHandler);
+    }
+
+    void setMoveListener(AssetMoveListener moveListener) {
+        this.moveListener = moveListener;
     }
 
     void setPreviewAssets(List<AssetConfigData> assets, int selectedIndex) {
-        this.assets = new ArrayList<>(assets);
+        this.assets = assets == null ? new ArrayList<>() : assets;
         this.selectedIndex = selectedIndex;
         repaint();
     }
@@ -1277,10 +1334,16 @@ class AssetPreviewPanel extends JPanel {
         int width = getWidth();
         int height = getHeight();
         int padding = 18;
-        int stageX = padding;
-        int stageY = 28;
-        int stageWidth = Math.max(120, width - padding * 2);
-        int stageHeight = Math.max(100, height - stageY - padding);
+        int titleHeight = 28;
+        int availableWidth = Math.max(160, width - padding * 2);
+        int availableHeight = Math.max(120, height - titleHeight - padding * 2);
+        float canvasScale = Math.min(availableWidth / (float) SOURCE_WIDTH, availableHeight / (float) SOURCE_HEIGHT);
+        int stageWidth = Math.max(160, Math.round(SOURCE_WIDTH * canvasScale));
+        int stageHeight = Math.max(90, Math.round(SOURCE_HEIGHT * canvasScale));
+        int stageX = (width - stageWidth) / 2;
+        int stageY = titleHeight + Math.max(8, (availableHeight - stageHeight) / 2);
+        stageBounds = new Rectangle(stageX, stageY, stageWidth, stageHeight);
+        selectedBounds = null;
 
         g2.setColor(SURFACE);
         g2.fillRoundRect(stageX, stageY, stageWidth, stageHeight, 20, 20);
@@ -1301,29 +1364,62 @@ class AssetPreviewPanel extends JPanel {
                 continue;
             }
 
-            int previewWidth = clampPreviewSize(asset.width, asset.type == 1 ? 200 : 260, 40, stageWidth - 16);
-            int previewHeight = clampPreviewSize(asset.height, asset.type == 1 ? 72 : 140, 32, stageHeight - 16);
-            int x = stageX + scaleCoordinate(asset.x, stageWidth - previewWidth, 1920);
-            int y = stageY + scaleCoordinate(asset.y, stageHeight - previewHeight, 1080);
+            float effectiveWidth = asset.width > 0 ? asset.width : SOURCE_WIDTH;
+            float effectiveHeight = asset.height > 0 ? asset.height : SOURCE_HEIGHT;
+            if (asset.type == 1 && effectiveHeight <= 0) {
+                effectiveHeight = 100.0f;
+            }
+            if (asset.type == 0 && asset.placement != 3) {
+                float fitRatio = Math.min(SOURCE_WIDTH / effectiveWidth, SOURCE_HEIGHT / effectiveHeight);
+                effectiveWidth *= fitRatio;
+                effectiveHeight *= fitRatio;
+            }
+
+            int previewWidth = Math.max(32, Math.round(effectiveWidth * canvasScale));
+            int previewHeight = Math.max(24, Math.round(effectiveHeight * canvasScale));
+            int anchorX = stageX + Math.round(asset.x * canvasScale);
+            int anchorY = stageY + Math.round(asset.y * canvasScale);
+            int x = anchorX - previewWidth / 2;
+            int y = anchorY - previewHeight / 2;
 
             Color fillColor = asset.type == 1 ? new Color(123, 88, 52, 170) : new Color(87, 121, 91, 155);
             Color strokeColor = i == selectedIndex ? new Color(198, 86, 48) : new Color(90, 84, 71);
+
+            g2.setColor(new Color(255, 214, 88, i == selectedIndex ? 60 : 30));
+            g2.drawLine(stageX, anchorY, stageX + stageWidth, anchorY);
+            g2.drawLine(anchorX, stageY, anchorX, stageY + stageHeight);
 
             g2.setColor(fillColor);
             g2.fillRoundRect(x, y, previewWidth, previewHeight, 16, 16);
             g2.setColor(strokeColor);
             g2.drawRoundRect(x, y, previewWidth, previewHeight, 16, 16);
 
-            g2.setColor(new Color(255, 255, 255, 230));
-            g2.setFont(AppFonts.ui(java.awt.Font.BOLD, 12));
-            String label = asset.displayName();
-            if (label.length() > 18) {
-                label = label.substring(0, 18) + "...";
+            if (asset.type == 1) {
+                int scaledFontSize = Math.max(12, Math.round(asset.fontSize * canvasScale));
+                g2.setFont(AppFonts.ui(java.awt.Font.BOLD, scaledFontSize));
+                FontMetrics metrics = g2.getFontMetrics();
+                String text = asset.text == null || asset.text.trim().isEmpty() ? asset.displayName() : asset.text.trim();
+                int textWidth = metrics.stringWidth(text);
+                int textX = anchorX - textWidth / 2;
+                int textY = anchorY + (metrics.getAscent() - metrics.getDescent()) / 2;
+                g2.setColor(new Color(255, 255, 255, 235));
+                g2.drawString(text, textX, textY);
+            } else {
+                g2.setColor(new Color(255, 255, 255, 230));
+                g2.setFont(AppFonts.ui(java.awt.Font.BOLD, 12));
+                String label = asset.displayName();
+                if (label.length() > 18) {
+                    label = label.substring(0, 18) + "...";
+                }
+                g2.drawString(label, x + 10, Math.min(y + 20, y + previewHeight - 8));
             }
-            g2.drawString(label, x + 10, y + 20);
 
-            g2.setFont(AppFonts.ui(java.awt.Font.PLAIN, 11));
-            g2.drawString("x=" + asset.x + ", y=" + asset.y, x + 10, y + Math.min(previewHeight - 10, 38));
+            g2.setColor(new Color(198, 86, 48));
+            g2.drawLine(anchorX - 8, anchorY, anchorX + 8, anchorY);
+            g2.drawLine(anchorX, anchorY - 8, anchorX, anchorY + 8);
+            if (i == selectedIndex) {
+                selectedBounds = new Rectangle(x, y, previewWidth, previewHeight);
+            }
         }
 
         if (assets.isEmpty()) {
@@ -1335,18 +1431,35 @@ class AssetPreviewPanel extends JPanel {
         g2.dispose();
     }
 
-    private int scaleCoordinate(int value, int previewRange, int sourceRange) {
-        if (previewRange <= 0) {
-            return 0;
+    private void beginDrag(MouseEvent event) {
+        if (selectedBounds == null || selectedIndex < 0 || selectedIndex >= assets.size()) {
+            return;
         }
-        int clamped = Math.max(0, Math.min(sourceRange, value));
-        return Math.round((clamped / (float) sourceRange) * previewRange);
+        AssetConfigData asset = assets.get(selectedIndex);
+        if (!asset.enabled || !selectedBounds.contains(event.getPoint())) {
+            return;
+        }
+        dragging = true;
+        dragOffsetX = event.getX() - selectedBounds.x;
+        dragOffsetY = event.getY() - selectedBounds.y;
     }
 
-    private int clampPreviewSize(int value, int fallback, int min, int max) {
-        int resolved = value > 0 ? value : fallback;
-        resolved = Math.round((resolved / 1920.0f) * Math.max(240, max));
-        return Math.max(min, Math.min(max, resolved));
+    private void dragSelectedAsset(MouseEvent event) {
+        if (!dragging || moveListener == null || selectedBounds == null || stageBounds == null
+                || selectedIndex < 0 || selectedIndex >= assets.size()) {
+            return;
+        }
+
+        float canvasScale = stageBounds.width / (float) SOURCE_WIDTH;
+        int x = Math.round((event.getX() - stageBounds.x) / canvasScale);
+        int y = Math.round((event.getY() - stageBounds.y) / canvasScale);
+        x = Math.max(0, Math.min(SOURCE_WIDTH, x));
+        y = Math.max(0, Math.min(SOURCE_HEIGHT, y));
+        moveListener.onAssetMoved(selectedIndex, x, y);
+    }
+
+    interface AssetMoveListener {
+        void onAssetMoved(int assetIndex, int x, int y);
     }
 }
 

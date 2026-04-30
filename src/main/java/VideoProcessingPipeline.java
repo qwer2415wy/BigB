@@ -242,7 +242,7 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             publish(PipelineEvent.status("狀態：分析 " + label + " 完成", maxProgress));
 
             boolean isPreviewClip = "Preview".equalsIgnoreCase(label);
-            double previewCountdownEnd = isPreviewClip ? analyzer.findPreviewCountdownEnd() : 0.0;
+            double countdownEnd = analyzer.findPreviewCountdownEnd();
             double rawStart = isPreviewClip
                     ? analyzer.findPreviewStartKeyword(request.actor.startKeywords)
                     : analyzer.findStartKeyword(request.actor.startKeywords);
@@ -273,30 +273,28 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
             double previewCueTailPadding = 0.0;
             String trimStartMode;
             if (globalKeywordStart > 0.0 && (!isLong || globalKeywordStart < headSize)) {
-                if (isLong) {
+                if (countdownEnd > 0.0) {
+                    previewCueTailPadding = isLong ? 0.55 : 0.60;
+                    previewCueBoundary = silenceDetector.getBestSpeechStartAfter(
+                            countdownEnd + 0.10,
+                            isLong ? 1.6 : 1.4,
+                            0.08);
+                    trimStart = Math.min(
+                            duration,
+                            Math.max(countdownEnd + previewCueTailPadding, previewCueBoundary));
+                    trimStartMode = isLong ? "countdown-clear-long" : "countdown-clear";
+                } else if (isLong) {
                     trimStart = silenceDetector.getFirstNonSilentPointAfter(globalKeywordStart + 0.1);
                     trimStartMode = "keyword+silence";
                 } else {
-                    if (previewCountdownEnd > 0.0) {
-                        previewCueTailPadding = 0.60;
-                        previewCueBoundary = silenceDetector.getBestSpeechStartAfter(
-                                previewCountdownEnd + 0.10,
-                                1.4,
-                                0.08);
-                        trimStart = Math.min(
-                                duration,
-                                Math.max(previewCountdownEnd + previewCueTailPadding, previewCueBoundary));
-                        trimStartMode = "countdown-clear";
+                    previewCueTailPadding = 0.30;
+                    previewCueBoundary = silenceDetector.getBestSpeechStartAfter(globalKeywordStart, 1.2, 0.12);
+                    if (previewCueBoundary > globalKeywordStart + 0.05) {
+                        trimStart = Math.min(duration, Math.max(previewCueBoundary, globalKeywordStart + previewCueTailPadding));
+                        trimStartMode = "keyword-boundary+tail";
                     } else {
-                        previewCueTailPadding = 0.30;
-                        previewCueBoundary = silenceDetector.getBestSpeechStartAfter(globalKeywordStart, 1.2, 0.12);
-                        if (previewCueBoundary > globalKeywordStart + 0.05) {
-                            trimStart = Math.min(duration, Math.max(previewCueBoundary, globalKeywordStart + previewCueTailPadding));
-                            trimStartMode = "keyword-boundary+tail";
-                        } else {
-                            trimStart = Math.min(duration, globalKeywordStart + Math.max(0.35, previewCueTailPadding));
-                            trimStartMode = "keyword-tail-fallback";
-                        }
+                        trimStart = Math.min(duration, globalKeywordStart + Math.max(0.35, previewCueTailPadding));
+                        trimStartMode = "keyword-tail-fallback";
                     }
                 }
             } else {
@@ -386,7 +384,7 @@ class VideoProcessingPipeline extends SwingWorker<Void, PipelineEvent> {
                     + ", p1=" + formatSeconds(p1)
                     + ", p2=" + formatSeconds(p2)
                     + ", p3=" + formatSeconds(p3)
-                    + ", countdownEnd=" + formatSeconds(previewCountdownEnd)
+                    + ", countdownEnd=" + formatSeconds(countdownEnd)
                     + ", cueBoundary=" + formatSeconds(previewCueBoundary)
                     + ", cueTailPadding=" + formatSeconds(previewCueTailPadding)
                     + ", trimStart=" + formatSeconds(trimStart)
